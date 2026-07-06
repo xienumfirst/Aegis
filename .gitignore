@@ -1,0 +1,35 @@
+# Build outputs
+build/
+build-*/
+builds/
+code/build/
+code/build-mingw/
+
+# CMake generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+CTestTestfile.cmake
+Testing/
+
+# Binaries and libraries
+*.exe
+*.dll
+*.a
+*.lib
+*.obj
+*.o
+
+# Qt generated
+*_autogen/
+qrc_*.cpp
+
+# Temporary test files
+tmp/
+test_output.txt
+symlink_probe_target.txt
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,125 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(BackupMaster VERSION 0.1 LANGUAGES CXX)
+
+if(WIN32)
+    enable_language(RC)
+endif()
+
+option(BACKUPMASTER_ELEVATE_ON_START "Request administrator privileges when launching the Windows GUI" OFF)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTORCC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test)
+
+set(BACKUP_CORE_SOURCES
+    src/core/BackupEngine.h
+    src/core/BackupEngine.cpp
+    src/core/BackupManifest.h
+    src/core/BackupManifest.cpp
+    src/core/BackupTypes.h
+    src/core/FileScanner.h
+    src/core/FileScanner.cpp
+    src/core/WindowsLinkHelper.h
+    src/core/WindowsLinkHelper.cpp
+    src/service/BackupManager.h
+    src/service/BackupManager.cpp
+)
+
+add_library(backup_core STATIC ${BACKUP_CORE_SOURCES})
+target_include_directories(backup_core PUBLIC src)
+target_link_libraries(backup_core PUBLIC Qt6::Core)
+if(WIN32)
+    target_link_libraries(backup_core PUBLIC shell32)
+endif()
+
+set(APP_SOURCES
+    src/main.cpp
+    src/gui/MainWindow.h
+    src/gui/MainWindow.cpp
+    resources/app.qrc
+)
+
+if(WIN32)
+    set(BACKUPMASTER_EXECUTION_LEVEL "asInvoker")
+    if(BACKUPMASTER_ELEVATE_ON_START)
+        set(BACKUPMASTER_EXECUTION_LEVEL "requireAdministrator")
+    endif()
+
+    set(BACKUPMASTER_GENERATED_RESOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    set(BACKUPMASTER_MANIFEST_FILE "${BACKUPMASTER_GENERATED_RESOURCE_DIR}/app.manifest")
+    set(BACKUPMASTER_RC_FILE "${BACKUPMASTER_GENERATED_RESOURCE_DIR}/app.rc")
+    file(TO_CMAKE_PATH "${BACKUPMASTER_MANIFEST_FILE}" BACKUPMASTER_MANIFEST_FILE_RC)
+
+    configure_file(resources/app.manifest.in
+                   "${BACKUPMASTER_MANIFEST_FILE}"
+                   @ONLY)
+    configure_file(resources/app.rc.in
+                   "${BACKUPMASTER_RC_FILE}"
+                   @ONLY)
+    set_source_files_properties("${BACKUPMASTER_RC_FILE}"
+        PROPERTIES OBJECT_DEPENDS "${BACKUPMASTER_MANIFEST_FILE}"
+    )
+    list(APPEND APP_SOURCES "${BACKUPMASTER_RC_FILE}")
+endif()
+
+qt_add_executable(code
+    ${APP_SOURCES}
+)
+
+target_link_libraries(code PRIVATE Qt6::Widgets backup_core)
+
+if(WIN32)
+    set_target_properties(code PROPERTIES WIN32_EXECUTABLE TRUE)
+
+    get_target_property(QT_QMAKE_EXECUTABLE Qt6::qmake IMPORTED_LOCATION)
+    get_filename_component(QT_BIN_DIR "${QT_QMAKE_EXECUTABLE}" DIRECTORY)
+    find_program(WINDEPLOYQT_EXECUTABLE windeployqt HINTS "${QT_BIN_DIR}")
+
+    if(WINDEPLOYQT_EXECUTABLE)
+        add_custom_command(TARGET code POST_BUILD
+            COMMAND "${WINDEPLOYQT_EXECUTABLE}"
+                    "$<TARGET_FILE:code>"
+                    --no-translations
+                    --no-system-d3d-compiler
+                    --no-opengl-sw
+            COMMENT "Deploying Qt runtime libraries for code.exe"
+            VERBATIM
+        )
+    endif()
+endif()
+
+enable_testing()
+
+qt_add_executable(backup_tests
+    tests/BackupEngineTest.cpp
+)
+
+target_link_libraries(backup_tests PRIVATE Qt6::Test backup_core)
+add_test(NAME backup_tests COMMAND backup_tests)
+
+get_filename_component(CXX_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+set_tests_properties(backup_tests PROPERTIES
+    ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${CXX_RUNTIME_DIR}"
+)
+
+function(apply_project_warnings target_name)
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /utf-8 /W4)
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+        if(MINGW)
+            target_compile_options(${target_name} PRIVATE -finput-charset=UTF-8 -fexec-charset=UTF-8)
+        endif()
+    endif()
+endfunction()
+
+apply_project_warnings(backup_core)
+apply_project_warnings(code)
+apply_project_warnings(backup_tests)
