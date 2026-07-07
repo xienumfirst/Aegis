@@ -1,5 +1,6 @@
 #include "core/BackupEngine.h"
 
+#include "core/BackupArchive.h"
 #include "core/FileScanner.h"
 #include "core/WindowsLinkHelper.h"
 
@@ -11,6 +12,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
+#include <QTemporaryDir>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -175,6 +177,10 @@ void BackupEngine::setProgressCallback(ProgressCallback callback)
 
 OperationResult BackupEngine::backupDirectory(const BackupConfig &config)
 {
+    if (config.outputMode == BackupConfig::OutputMode::Package) {
+        return backupPackage(config);
+    }
+
     OperationResult result;
     reportProgress(0, 1);
 
@@ -432,10 +438,119 @@ OperationResult BackupEngine::backupDirectory(const BackupConfig &config)
     return result;
 }
 
+OperationResult BackupEngine::backupPackage(const BackupConfig &config)
+{
+    OperationResult result;
+    reportProgress(0, 1);
+
+    const QFileInfo sourceInfo(config.sourcePath);
+    const bool sourceIsShortcut = isWindowsShortcutFile(sourceInfo);
+    if ((!sourceInfo.exists() && !sourceIsShortcut)
+            || (!sourceInfo.isFile() && !sourceInfo.isDir() && !sourceIsShortcut)) {
+        result.message = QStringLiteral("备份源不存在，或者不是普通文件/目录。");
+        return result;
+    }
+
+    QDir targetRoot(config.targetRootDir);
+    if (!targetRoot.exists() && !targetRoot.mkpath(".")) {
+        result.message = QStringLiteral("无法创建备份目标目录。");
+        return result;
+    }
+
+    const bool sourceIsLink = sourceInfo.isSymLink() && !sourceIsShortcut;
+    const bool sourceIsDirectoryLink = sourceIsLink && sourceInfo.isDir();
+    const QString sourceCanonical = (sourceIsLink || sourceIsShortcut)
+                                        ? sourceInfo.absoluteFilePath()
+                                        : sourceInfo.canonicalFilePath();
+    const QString sourceContentRoot = sourceIsDirectoryLink
+                                          ? sourceInfo.canonicalFilePath()
+                                          : sourceCanonical;
+    const QString targetCanonical = QFileInfo(targetRoot.absolutePath()).canonicalFilePath();
+    if (sourceCanonical.isEmpty() || sourceContentRoot.isEmpty() || targetCanonical.isEmpty()) {
+        result.message = QStringLiteral("无法解析备份源或目标目录路径。");
+        return result;
+    }
+    if (sourceInfo.isDir() && FileScanner::isPathInside(sourceContentRoot, targetCanonical)) {
+        result.message = QStringLiteral("备份目标目录不能位于源目录内部。");
+        return result;
+    }
+
+    QTemporaryDir temporaryRoot;
+    if (!temporaryRoot.isValid()) {
+        result.message = QStringLiteral("无法创建临时打包目录。");
+        return result;
+    }
+
+    BackupConfig directoryConfig = config;
+    directoryConfig.outputMode = BackupConfig::OutputMode::Directory;
+    directoryConfig.targetRootDir = temporaryRoot.path();
+
+    writeLog(QStringLiteral("正在生成临时目录备份，用于打包为 qbak。"));
+    OperationResult directoryResult = backupDirectory(directoryConfig);
+    if (!directoryResult.success) {
+        return directoryResult;
+    }
+
+    QString errorMessage;
+    const QString packagePath = createPackagePath(targetRoot.absolutePath(),
+                                                  QFileInfo(directoryResult.outputPath).fileName(),
+                                                  &errorMessage);
+    if (packagePath.isEmpty()) {
+        directoryResult.success = false;
+        directoryResult.message = errorMessage;
+        directoryResult.outputPath.clear();
+        return directoryResult;
+    }
+
+    writeLog(QStringLiteral("正在生成 qbak 备份包：%1").arg(packagePath));
+    if (!BackupArchive::createFromDirectory(directoryResult.outputPath, packagePath, &errorMessage)) {
+        directoryResult.success = false;
+        directoryResult.message = errorMessage;
+        directoryResult.outputPath.clear();
+        return directoryResult;
+    }
+
+    reportProgress(1, 1);
+    directoryResult.outputPath = packagePath;
+    directoryResult.message = QStringLiteral("打包备份完成：生成 qbak 文件，记录普通文件 %1 个，目录条目 %2 个，符号链接 %3 个，硬链接 %4 个。")
+                                  .arg(directoryResult.processedFiles)
+                                  .arg(directoryResult.processedDirectories)
+                                  .arg(directoryResult.processedLinks)
+                                  .arg(directoryResult.processedHardLinks);
+    return directoryResult;
+}
+
 OperationResult BackupEngine::restoreDirectory(const RestoreConfig &config)
 {
     OperationResult result;
     reportProgress(0, 1);
+
+    const QFileInfo backupPathInfo(config.backupDir);
+    if (backupPathInfo.isFile()) {
+        if (!BackupArchive::isArchivePath(config.backupDir)) {
+            result.message = QStringLiteral("所选文件不是受支持的 qbak 备份包。");
+            return result;
+        }
+
+        QTemporaryDir temporaryRoot;
+        if (!temporaryRoot.isValid()) {
+            result.message = QStringLiteral("无法创建临时解包目录。");
+            return result;
+        }
+
+        QString errorMessage;
+        writeLog(QStringLiteral("正在解包 qbak 备份包：%1").arg(backupPathInfo.absoluteFilePath()));
+        if (!BackupArchive::extractToDirectory(backupPathInfo.absoluteFilePath(),
+                                               temporaryRoot.path(),
+                                               &errorMessage)) {
+            result.message = errorMessage;
+            return result;
+        }
+
+        RestoreConfig directoryConfig = config;
+        directoryConfig.backupDir = temporaryRoot.path();
+        return restoreDirectory(directoryConfig);
+    }
 
     const QDir backupDir(config.backupDir);
     const QString manifestPath = backupDir.filePath(BackupManifest::kFileName);
@@ -615,6 +730,41 @@ QString BackupEngine::createBackupDir(const QString &targetRootDir, QString *err
     return {};
 }
 
+QString BackupEngine::createPackagePath(const QString &targetRootDir,
+                                        const QString &baseName,
+                                        QString *errorMessage) const
+{
+    QDir targetRoot(targetRootDir);
+    if (!targetRoot.exists() && !targetRoot.mkpath(".")) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("无法创建备份包目标目录。");
+        }
+        return {};
+    }
+
+    const QString normalizedBaseName = baseName.trimmed().isEmpty()
+                                           ? QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss")
+                                           : baseName.trimmed();
+    for (int suffix = 0; suffix < 1000; ++suffix) {
+        const QString fileName = suffix == 0
+                                     ? QStringLiteral("%1.%2")
+                                           .arg(normalizedBaseName, QString::fromLatin1(BackupArchive::kExtension))
+                                     : QStringLiteral("%1_%2.%3")
+                                           .arg(normalizedBaseName)
+                                           .arg(suffix)
+                                           .arg(QString::fromLatin1(BackupArchive::kExtension));
+        const QString packagePath = targetRoot.filePath(fileName);
+        if (!QFileInfo::exists(packagePath)) {
+            return packagePath;
+        }
+    }
+
+    if (errorMessage != nullptr) {
+        *errorMessage = QStringLiteral("无法创建唯一的 qbak 备份包文件名。");
+    }
+    return {};
+}
+
 QString BackupEngine::hashFile(const QString &filePath, QString *errorMessage) const
 {
     QFile file(filePath);
@@ -727,7 +877,7 @@ bool BackupEngine::createLink(const LinkEntry &entry,
     if (!entry.internalTargetRelativePath.isEmpty()
             && !FileScanner::isSafeRelativePath(entry.internalTargetRelativePath)) {
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("娓呭崟鍖呭惈涓嶅畨鍏ㄧ殑閾炬帴鐩爣璺緞锛?1")
+            *errorMessage = QStringLiteral("清单包含不安全的链接目标路径：%1")
                                 .arg(entry.internalTargetRelativePath);
         }
         return false;

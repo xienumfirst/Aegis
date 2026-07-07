@@ -18,6 +18,8 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test)
 
 set(BACKUP_CORE_SOURCES
+    src/core/BackupArchive.h
+    src/core/BackupArchive.cpp
     src/core/BackupEngine.h
     src/core/BackupEngine.cpp
     src/core/BackupManifest.h
@@ -96,18 +98,33 @@ endif()
 
 enable_testing()
 
-qt_add_executable(backup_tests
-    tests/BackupEngineTest.cpp
-)
+set(BACKUP_TEST_TARGETS)
 
-target_link_libraries(backup_tests PRIVATE Qt6::Test backup_core)
-add_test(NAME backup_tests COMMAND backup_tests)
+function(add_backup_test target_name source_file)
+    qt_add_executable(${target_name}
+        ${source_file}
+    )
+
+    target_link_libraries(${target_name} PRIVATE Qt6::Test backup_core)
+    add_test(NAME ${target_name} COMMAND ${target_name})
+    set(updated_test_targets ${BACKUP_TEST_TARGETS})
+    list(APPEND updated_test_targets ${target_name})
+    set(BACKUP_TEST_TARGETS ${updated_test_targets} PARENT_SCOPE)
+endfunction()
+
+add_backup_test(file_scanner_tests tests/FileScannerTest.cpp)
+add_backup_test(backup_manifest_tests tests/BackupManifestTest.cpp)
+add_backup_test(backup_engine_directory_tests tests/BackupEngineDirectoryTest.cpp)
+add_backup_test(backup_package_tests tests/BackupPackageTest.cpp)
+add_backup_test(backup_restore_behavior_tests tests/BackupRestoreBehaviorTest.cpp)
 
 get_filename_component(CXX_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
-set_tests_properties(backup_tests PROPERTIES
-    ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${CXX_RUNTIME_DIR}"
-)
+foreach(test_target IN LISTS BACKUP_TEST_TARGETS)
+    set_tests_properties(${test_target} PROPERTIES
+        ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${CXX_RUNTIME_DIR}"
+    )
+endforeach()
 
 function(apply_project_warnings target_name)
     if(MSVC)
@@ -122,4 +139,6 @@ endfunction()
 
 apply_project_warnings(backup_core)
 apply_project_warnings(code)
-apply_project_warnings(backup_tests)
+foreach(test_target IN LISTS BACKUP_TEST_TARGETS)
+    apply_project_warnings(${test_target})
+endforeach()

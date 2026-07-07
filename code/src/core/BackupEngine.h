@@ -20,7 +20,11 @@ public:
     OperationResult restoreDirectory(const RestoreConfig &config);
 
 private:
+    OperationResult backupPackage(const BackupConfig &config);
     QString createBackupDir(const QString &targetRootDir, QString *errorMessage) const;
+    QString createPackagePath(const QString &targetRootDir,
+                              const QString &baseName,
+                              QString *errorMessage) const;
     QString hashFile(const QString &filePath, QString *errorMessage) const;
     bool copyFileWithMetadata(const QString &sourcePath,
                               const QString &targetPath,

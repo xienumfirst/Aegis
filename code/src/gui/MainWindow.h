@@ -3,6 +3,7 @@
 #include <QMainWindow>
 
 class QCheckBox;
+class QComboBox;
 class QLineEdit;
 class QProgressBar;
 class QSpinBox;
@@ -27,6 +28,7 @@ private slots:
     void selectBackupSourceDir();
     void selectBackupTargetDir();
     void selectBackupSetDir();
+    void selectBackupPackageFile();
     void selectRestoreTargetDir();
     void startBackup();
     void startRestore();
@@ -43,6 +45,7 @@ private:
     QTabWidget *tabWidget_ = nullptr;
     QLineEdit *backupSourceEdit_ = nullptr;
     QLineEdit *backupTargetEdit_ = nullptr;
+    QComboBox *backupOutputModeComboBox_ = nullptr;
     QLineEdit *extensionFilterEdit_ = nullptr;
     QLineEdit *nameFilterEdit_ = nullptr;
     QSpinBox *minSizeSpinBox_ = nullptr;

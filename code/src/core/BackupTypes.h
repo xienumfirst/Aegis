@@ -24,8 +24,15 @@ struct FilterConfig
 
 struct BackupConfig
 {
+    enum class OutputMode
+    {
+        Directory,
+        Package
+    };
+
     QString sourcePath;
     QString targetRootDir;
+    OutputMode outputMode = OutputMode::Directory;
     FilterConfig filter;
 };
 

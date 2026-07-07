@@ -4,6 +4,7 @@
 #include "service/BackupManager.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFileDialog>
 #include <QFont>
 #include <QFrame>
@@ -240,14 +241,21 @@ QWidget *MainWindow::createBackupPage()
 
     backupTargetEdit_ = new QLineEdit(targetGroup);
     backupTargetEdit_->setPlaceholderText(QStringLiteral("选择保存备份集的父目录"));
+    backupOutputModeComboBox_ = new QComboBox(targetGroup);
+    backupOutputModeComboBox_->addItem(QStringLiteral("目录备份"),
+                                       static_cast<int>(backup::BackupConfig::OutputMode::Directory));
+    backupOutputModeComboBox_->addItem(QStringLiteral("打包备份（.qbak）"),
+                                       static_cast<int>(backup::BackupConfig::OutputMode::Package));
     auto *targetButton = createCommandButton(QStringLiteral("浏览"), targetGroup);
 
-    targetLayout->addWidget(new QLabel(QStringLiteral("保存到："), targetGroup), 0, 0);
-    targetLayout->addWidget(backupTargetEdit_, 0, 1);
-    targetLayout->addWidget(targetButton, 0, 2);
+    targetLayout->addWidget(new QLabel(QStringLiteral("备份方式："), targetGroup), 0, 0);
+    targetLayout->addWidget(backupOutputModeComboBox_, 0, 1, 1, 2);
+    targetLayout->addWidget(new QLabel(QStringLiteral("保存到："), targetGroup), 1, 0);
+    targetLayout->addWidget(backupTargetEdit_, 1, 1);
+    targetLayout->addWidget(targetButton, 1, 2);
     targetLayout->addWidget(
-        createHintLabel(QStringLiteral("程序会自动创建 backup_时间戳 目录，并写入 files/ 和 manifest.json。"), targetGroup),
-        1,
+        createHintLabel(QStringLiteral("目录备份会生成 backup_时间戳 目录；打包备份会生成单个 .qbak 文件。"), targetGroup),
+        2,
         1,
         1,
         2);
@@ -321,18 +329,20 @@ QWidget *MainWindow::createRestorePage()
     backupLayout->setColumnStretch(1, 1);
 
     backupSetEdit_ = new QLineEdit(backupGroup);
-    backupSetEdit_->setPlaceholderText(QStringLiteral("选择 backup_时间戳 目录"));
-    auto *backupBrowseButton = createCommandButton(QStringLiteral("浏览"), backupGroup);
+    backupSetEdit_->setPlaceholderText(QStringLiteral("选择 backup_时间戳 目录或 .qbak 文件"));
+    auto *backupBrowseButton = createCommandButton(QStringLiteral("选目录"), backupGroup);
+    auto *backupPackageButton = createCommandButton(QStringLiteral("选 qbak"), backupGroup);
 
-    backupLayout->addWidget(new QLabel(QStringLiteral("备份集目录："), backupGroup), 0, 0);
+    backupLayout->addWidget(new QLabel(QStringLiteral("备份集路径："), backupGroup), 0, 0);
     backupLayout->addWidget(backupSetEdit_, 0, 1);
     backupLayout->addWidget(backupBrowseButton, 0, 2);
+    backupLayout->addWidget(backupPackageButton, 0, 3);
     backupLayout->addWidget(
-        createHintLabel(QStringLiteral("这里选的是程序生成的备份集目录，manifest.json 会被自动读取，用于知道要还原哪些文件。"), backupGroup),
+        createHintLabel(QStringLiteral("可以选择程序生成的备份集目录，也可以选择 .qbak 单文件备份包。"), backupGroup),
         1,
         1,
         1,
-        2);
+        3);
 
     auto *restoreGroup = new QGroupBox(QStringLiteral("还原目标"), page);
     auto *restoreLayout = new QGridLayout(restoreGroup);
@@ -359,6 +369,8 @@ QWidget *MainWindow::createRestorePage()
 
     connect(backupBrowseButton, &QPushButton::clicked,
             this, &MainWindow::selectBackupSetDir);
+    connect(backupPackageButton, &QPushButton::clicked,
+            this, &MainWindow::selectBackupPackageFile);
     connect(restoreBrowseButton, &QPushButton::clicked,
             this, &MainWindow::selectRestoreTargetDir);
     connect(restoreButton, &QPushButton::clicked,
@@ -425,6 +437,23 @@ void MainWindow::selectBackupSetDir()
     }
 }
 
+void MainWindow::selectBackupPackageFile()
+{
+    QFileDialog dialog(this, QStringLiteral("选择 qbak 备份包"));
+    dialog.setFileMode(QFileDialog::ExistingFile);
+    dialog.setNameFilters({
+        QStringLiteral("qbak 备份包 (*.qbak)"),
+        QStringLiteral("所有文件 (*)")
+    });
+#ifdef Q_OS_WIN
+    dialog.setOption(QFileDialog::DontUseNativeDialog, true);
+#endif
+
+    if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()) {
+        backupSetEdit_->setText(dialog.selectedFiles().first());
+    }
+}
+
 void MainWindow::selectRestoreTargetDir()
 {
     const QString dir = selectDirectoryWithQtDialog(this, QStringLiteral("选择还原目标目录"));
@@ -457,6 +486,8 @@ void MainWindow::startBackup()
     backup::BackupConfig config;
     config.sourcePath = sourcePath;
     config.targetRootDir = targetRootDir;
+    config.outputMode = static_cast<backup::BackupConfig::OutputMode>(
+        backupOutputModeComboBox_->currentData().toInt());
     config.filter.extensions = parseExtensionList(extensionFilterEdit_->text());
     config.filter.nameKeyword = nameFilterEdit_->text().trimmed();
     config.filter.minSizeBytes = kilobytesToBytes(minSizeKb);
