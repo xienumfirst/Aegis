@@ -21,6 +21,10 @@ Testing/
 *.obj
 *.o
 
+# Vendored third-party runtime/import libraries required by CMake
+!code/third_party/libsodium/bin/*.dll
+!code/third_party/libsodium/lib/*.a
+
 # Qt generated
 *_autogen/
 qrc_*.cpp
@@ -29,6 +33,8 @@ qrc_*.cpp
 tmp/
 test_output.txt
 symlink_probe_target.txt
+lz4-1.10.0/
+libsodium-win64/
 *.qbak
 *.qbakz
 *.qbakze

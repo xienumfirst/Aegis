@@ -1,10 +1,14 @@
 #include "gui/MainWindow.h"
 
+#include "core/CompressionStrategy.h"
+#include "core/EncryptionStrategy.h"
 #include "core/BackupTypes.h"
 #include "service/BackupManager.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFont>
 #include <QFrame>
@@ -57,6 +61,91 @@ QStringList parseExtensionList(const QString &text)
 qint64 kilobytesToBytes(int kilobytes)
 {
     return kilobytes > 0 ? static_cast<qint64>(kilobytes) * 1024 : -1;
+}
+
+void clearPassword(QByteArray *password)
+{
+    if (password == nullptr || password->isEmpty()) {
+        return;
+    }
+    password->fill('\0');
+    password->clear();
+}
+
+QByteArray promptPassword(QWidget *parent, const QString &title, bool confirmPassword)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setModal(true);
+
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *gridLayout = new QGridLayout();
+
+    auto *passwordEdit = new QLineEdit(&dialog);
+    passwordEdit->setEchoMode(QLineEdit::Password);
+    passwordEdit->setMinimumWidth(300);
+    QLineEdit *confirmEdit = nullptr;
+    if (confirmPassword) {
+        confirmEdit = new QLineEdit(&dialog);
+        confirmEdit->setEchoMode(QLineEdit::Password);
+    }
+    auto *showPasswordCheckBox = new QCheckBox(QStringLiteral("显示密码"), &dialog);
+
+    gridLayout->addWidget(new QLabel(QStringLiteral("密码："), &dialog), 0, 0);
+    gridLayout->addWidget(passwordEdit, 0, 1);
+    if (confirmPassword) {
+        gridLayout->addWidget(new QLabel(QStringLiteral("确认密码："), &dialog), 1, 0);
+        gridLayout->addWidget(confirmEdit, 1, 1);
+    }
+    gridLayout->addWidget(showPasswordCheckBox, confirmPassword ? 2 : 1, 1);
+
+    auto *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addLayout(gridLayout);
+    layout->addWidget(buttonBox);
+
+    QObject::connect(showPasswordCheckBox, &QCheckBox::toggled,
+                     &dialog, [passwordEdit, confirmEdit](bool checked) {
+                         const QLineEdit::EchoMode mode = checked ? QLineEdit::Normal
+                                                                  : QLineEdit::Password;
+                         passwordEdit->setEchoMode(mode);
+                         if (confirmEdit != nullptr) {
+                             confirmEdit->setEchoMode(mode);
+                         }
+                      });
+    QObject::connect(buttonBox, &QDialogButtonBox::rejected,
+                     &dialog, &QDialog::reject);
+    QObject::connect(buttonBox, &QDialogButtonBox::accepted,
+                     &dialog, [&dialog, passwordEdit, confirmEdit, confirmPassword]() {
+                         if (passwordEdit->text().isEmpty()) {
+                             QMessageBox::warning(&dialog,
+                                                  QStringLiteral("提示"),
+                                                  QStringLiteral("密码不能为空。"));
+                             return;
+                         }
+                         if (confirmPassword
+                                 && confirmEdit != nullptr
+                                 && passwordEdit->text() != confirmEdit->text()) {
+                             QMessageBox::warning(&dialog,
+                                                  QStringLiteral("提示"),
+                                                  QStringLiteral("两次输入的密码不一致。"));
+                             return;
+                         }
+                         dialog.accept();
+                     });
+
+    if (dialog.exec() != QDialog::Accepted) {
+        passwordEdit->clear();
+        if (confirmEdit != nullptr) {
+            confirmEdit->clear();
+        }
+        return {};
+    }
+    QByteArray password = passwordEdit->text().toUtf8();
+    passwordEdit->clear();
+    if (confirmEdit != nullptr) {
+        confirmEdit->clear();
+    }
+    return password;
 }
 
 QString selectDirectoryWithQtDialog(QWidget *parent, const QString &title)
@@ -246,19 +335,39 @@ QWidget *MainWindow::createBackupPage()
                                        static_cast<int>(backup::BackupConfig::OutputMode::Directory));
     backupOutputModeComboBox_->addItem(QStringLiteral("打包备份（.qbak）"),
                                        static_cast<int>(backup::BackupConfig::OutputMode::Package));
+    backupOutputModeComboBox_->addItem(QStringLiteral("压缩包备份（.qbakz）"),
+                                       static_cast<int>(backup::BackupConfig::OutputMode::CompressedPackage));
+    backupOutputModeComboBox_->addItem(QStringLiteral("加密压缩包备份（.qbakze）"),
+                                       static_cast<int>(backup::BackupConfig::OutputMode::EncryptedCompressedPackage));
+    compressionAlgorithmComboBox_ = new QComboBox(targetGroup);
+    for (backup::CompressionAlgorithm algorithm : backup::CompressionStrategyFactory::supportedAlgorithms()) {
+        compressionAlgorithmComboBox_->addItem(backup::CompressionStrategyFactory::displayName(algorithm),
+                                               static_cast<int>(algorithm));
+    }
+    encryptionAlgorithmComboBox_ = new QComboBox(targetGroup);
+    for (backup::EncryptionAlgorithm algorithm : backup::EncryptionStrategyFactory::supportedAlgorithms()) {
+        encryptionAlgorithmComboBox_->addItem(backup::EncryptionStrategyFactory::displayName(algorithm),
+                                              static_cast<int>(algorithm));
+    }
     auto *targetButton = createCommandButton(QStringLiteral("浏览"), targetGroup);
 
     targetLayout->addWidget(new QLabel(QStringLiteral("备份方式："), targetGroup), 0, 0);
     targetLayout->addWidget(backupOutputModeComboBox_, 0, 1, 1, 2);
-    targetLayout->addWidget(new QLabel(QStringLiteral("保存到："), targetGroup), 1, 0);
-    targetLayout->addWidget(backupTargetEdit_, 1, 1);
-    targetLayout->addWidget(targetButton, 1, 2);
+    targetLayout->addWidget(new QLabel(QStringLiteral("压缩算法："), targetGroup), 1, 0);
+    targetLayout->addWidget(compressionAlgorithmComboBox_, 1, 1, 1, 2);
+    targetLayout->addWidget(new QLabel(QStringLiteral("加密算法："), targetGroup), 2, 0);
+    targetLayout->addWidget(encryptionAlgorithmComboBox_, 2, 1, 1, 2);
+    targetLayout->addWidget(new QLabel(QStringLiteral("保存到："), targetGroup), 3, 0);
+    targetLayout->addWidget(backupTargetEdit_, 3, 1);
+    targetLayout->addWidget(targetButton, 3, 2);
     targetLayout->addWidget(
-        createHintLabel(QStringLiteral("目录备份会生成 backup_时间戳 目录；打包备份会生成单个 .qbak 文件。"), targetGroup),
-        2,
+        createHintLabel(QStringLiteral("目录备份会生成 backup_时间戳 目录；打包备份生成 .qbak；压缩包备份生成 .qbakz；加密备份生成 .qbakze。"), targetGroup),
+        4,
         1,
         1,
         2);
+    compressionAlgorithmComboBox_->setEnabled(false);
+    encryptionAlgorithmComboBox_->setEnabled(false);
 
     auto *filterGroup = new QGroupBox(QStringLiteral("筛选规则"), page);
     auto *filterLayout = new QGridLayout(filterGroup);
@@ -311,6 +420,17 @@ QWidget *MainWindow::createBackupPage()
             this, &MainWindow::selectBackupSourceDir);
     connect(targetButton, &QPushButton::clicked,
             this, &MainWindow::selectBackupTargetDir);
+    connect(backupOutputModeComboBox_, &QComboBox::currentIndexChanged,
+            this, [this]() {
+                const auto mode = static_cast<backup::BackupConfig::OutputMode>(
+                    backupOutputModeComboBox_->currentData().toInt());
+                const bool compressedMode = mode == backup::BackupConfig::OutputMode::CompressedPackage
+                                            || mode == backup::BackupConfig::OutputMode::EncryptedCompressedPackage;
+                compressionAlgorithmComboBox_->setEnabled(
+                    compressedMode);
+                encryptionAlgorithmComboBox_->setEnabled(
+                    mode == backup::BackupConfig::OutputMode::EncryptedCompressedPackage);
+            });
     connect(backupButton, &QPushButton::clicked,
             this, &MainWindow::startBackup);
 
@@ -329,16 +449,16 @@ QWidget *MainWindow::createRestorePage()
     backupLayout->setColumnStretch(1, 1);
 
     backupSetEdit_ = new QLineEdit(backupGroup);
-    backupSetEdit_->setPlaceholderText(QStringLiteral("选择 backup_时间戳 目录或 .qbak 文件"));
+    backupSetEdit_->setPlaceholderText(QStringLiteral("选择 backup_时间戳 目录、.qbak、.qbakz 或 .qbakze 文件"));
     auto *backupBrowseButton = createCommandButton(QStringLiteral("选目录"), backupGroup);
-    auto *backupPackageButton = createCommandButton(QStringLiteral("选 qbak"), backupGroup);
+    auto *backupPackageButton = createCommandButton(QStringLiteral("选备份包"), backupGroup);
 
     backupLayout->addWidget(new QLabel(QStringLiteral("备份集路径："), backupGroup), 0, 0);
     backupLayout->addWidget(backupSetEdit_, 0, 1);
     backupLayout->addWidget(backupBrowseButton, 0, 2);
     backupLayout->addWidget(backupPackageButton, 0, 3);
     backupLayout->addWidget(
-        createHintLabel(QStringLiteral("可以选择程序生成的备份集目录，也可以选择 .qbak 单文件备份包。"), backupGroup),
+        createHintLabel(QStringLiteral("可以选择程序生成的备份集目录，也可以选择 .qbak、.qbakz 或 .qbakze 单文件备份包。"), backupGroup),
         1,
         1,
         1,
@@ -439,10 +559,13 @@ void MainWindow::selectBackupSetDir()
 
 void MainWindow::selectBackupPackageFile()
 {
-    QFileDialog dialog(this, QStringLiteral("选择 qbak 备份包"));
+    QFileDialog dialog(this, QStringLiteral("选择备份包"));
     dialog.setFileMode(QFileDialog::ExistingFile);
     dialog.setNameFilters({
+        QStringLiteral("备份包 (*.qbak *.qbakz *.qbakze)"),
         QStringLiteral("qbak 备份包 (*.qbak)"),
+        QStringLiteral("qbakz 压缩备份包 (*.qbakz)"),
+        QStringLiteral("qbakze 加密备份包 (*.qbakze)"),
         QStringLiteral("所有文件 (*)")
     });
 #ifdef Q_OS_WIN
@@ -488,15 +611,27 @@ void MainWindow::startBackup()
     config.targetRootDir = targetRootDir;
     config.outputMode = static_cast<backup::BackupConfig::OutputMode>(
         backupOutputModeComboBox_->currentData().toInt());
+    config.compressionAlgorithm = static_cast<backup::CompressionAlgorithm>(
+        compressionAlgorithmComboBox_->currentData().toInt());
+    config.encryptionAlgorithm = static_cast<backup::EncryptionAlgorithm>(
+        encryptionAlgorithmComboBox_->currentData().toInt());
     config.filter.extensions = parseExtensionList(extensionFilterEdit_->text());
     config.filter.nameKeyword = nameFilterEdit_->text().trimmed();
     config.filter.minSizeBytes = kilobytesToBytes(minSizeKb);
     config.filter.maxSizeBytes = kilobytesToBytes(maxSizeKb);
 
+    if (config.outputMode == backup::BackupConfig::OutputMode::EncryptedCompressedPackage) {
+        config.encryptionPassword = promptPassword(this, QStringLiteral("设置加密密码"), true);
+        if (config.encryptionPassword.isEmpty()) {
+            return;
+        }
+    }
+
     appendLog(QStringLiteral("准备开始备份。"));
     progressBar_->setValue(0);
     tabWidget_->setCurrentIndex(2);
     backupManager_->startBackup(config);
+    clearPassword(&config.encryptionPassword);
 }
 
 void MainWindow::startRestore()
@@ -518,10 +653,18 @@ void MainWindow::startRestore()
     config.restoreDir = restoreDir;
     config.overwriteExisting = overwriteCheckBox_->isChecked();
 
+    if (backup::EncryptionArchive::isEncryptedPath(backupDir)) {
+        config.encryptionPassword = promptPassword(this, QStringLiteral("输入解密密码"), false);
+        if (config.encryptionPassword.isEmpty()) {
+            return;
+        }
+    }
+
     appendLog(QStringLiteral("准备开始还原。"));
     progressBar_->setValue(0);
     tabWidget_->setCurrentIndex(2);
     backupManager_->startRestore(config);
+    clearPassword(&config.encryptionPassword);
 }
 
 void MainWindow::handleTaskFinished(bool success, const QString &message)

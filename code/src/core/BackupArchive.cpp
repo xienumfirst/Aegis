@@ -37,6 +37,8 @@ struct ArchiveEntry
     quint64 size = 0;
 };
 
+using ProgressCallback = BackupArchive::ProgressCallback;
+
 void configureStream(QDataStream &stream)
 {
     stream.setVersion(QDataStream::Qt_6_5);
@@ -111,7 +113,23 @@ bool collectEntries(const QString &sourceDir, QList<ArchiveEntry> *entries, QStr
     return true;
 }
 
-bool copyFileIntoArchive(const ArchiveEntry &entry, QIODevice *archive, QString *errorMessage)
+quint64 totalFileBytes(const QList<ArchiveEntry> &entries)
+{
+    quint64 totalBytes = 0;
+    for (const ArchiveEntry &entry : entries) {
+        if (entry.type == ArchiveEntryType::File) {
+            totalBytes += entry.size;
+        }
+    }
+    return totalBytes;
+}
+
+bool copyFileIntoArchive(const ArchiveEntry &entry,
+                         QIODevice *archive,
+                         quint64 *processedBytes,
+                         quint64 totalBytes,
+                         const ProgressCallback &progressCallback,
+                         QString *errorMessage)
 {
     QFile sourceFile(entry.absolutePath);
     if (!sourceFile.open(QIODevice::ReadOnly)) {
@@ -144,6 +162,12 @@ bool copyFileIntoArchive(const ArchiveEntry &entry, QIODevice *archive, QString 
             return false;
         }
         remainingBytes -= static_cast<quint64>(chunk.size());
+        if (processedBytes != nullptr) {
+            *processedBytes += static_cast<quint64>(chunk.size());
+            if (progressCallback) {
+                progressCallback(*processedBytes, totalBytes);
+            }
+        }
     }
     return true;
 }
@@ -151,6 +175,9 @@ bool copyFileIntoArchive(const ArchiveEntry &entry, QIODevice *archive, QString 
 bool extractFile(QIODevice *archive,
                  const QString &targetPath,
                  quint64 size,
+                 quint64 *processedBytes,
+                 quint64 totalBytes,
+                 const ProgressCallback &progressCallback,
                  QString *errorMessage)
 {
     const QFileInfo targetInfo(targetPath);
@@ -196,6 +223,12 @@ bool extractFile(QIODevice *archive,
             return false;
         }
         remainingBytes -= static_cast<quint64>(chunk.size());
+        if (processedBytes != nullptr) {
+            *processedBytes += static_cast<quint64>(chunk.size());
+            if (progressCallback) {
+                progressCallback(*processedBytes, totalBytes);
+            }
+        }
     }
     return true;
 }
@@ -209,11 +242,17 @@ bool BackupArchive::isArchivePath(const QString &path)
 
 bool BackupArchive::createFromDirectory(const QString &sourceDir,
                                         const QString &archivePath,
-                                        QString *errorMessage)
+                                        QString *errorMessage,
+                                        ProgressCallback progressCallback)
 {
     QList<ArchiveEntry> entries;
     if (!collectEntries(sourceDir, &entries, errorMessage)) {
         return false;
+    }
+    const quint64 totalBytes = totalFileBytes(entries);
+    quint64 processedBytes = 0;
+    if (progressCallback) {
+        progressCallback(0, totalBytes);
     }
     if (entries.size() > static_cast<qsizetype>(kMaxEntryCount)) {
         if (errorMessage != nullptr) {
@@ -268,9 +307,15 @@ bool BackupArchive::createFromDirectory(const QString &sourceDir,
             return false;
         }
 
-        if (entry.type == ArchiveEntryType::File
-                && !copyFileIntoArchive(entry, &archive, errorMessage)) {
-            return false;
+        if (entry.type == ArchiveEntryType::File) {
+            if (!copyFileIntoArchive(entry,
+                                     &archive,
+                                     &processedBytes,
+                                     totalBytes,
+                                     progressCallback,
+                                     errorMessage)) {
+                return false;
+            }
         }
     }
 
@@ -281,12 +326,16 @@ bool BackupArchive::createFromDirectory(const QString &sourceDir,
         }
         return false;
     }
+    if (progressCallback) {
+        progressCallback(totalBytes, totalBytes);
+    }
     return true;
 }
 
 bool BackupArchive::extractToDirectory(const QString &archivePath,
                                        const QString &targetDir,
-                                       QString *errorMessage)
+                                       QString *errorMessage,
+                                       ProgressCallback progressCallback)
 {
     QFile archive(archivePath);
     if (!archive.open(QIODevice::ReadOnly)) {
@@ -325,6 +374,50 @@ bool BackupArchive::extractToDirectory(const QString &archivePath,
     }
 
     const QDir targetRoot(targetDir);
+    quint64 totalFileBytes = 0;
+    quint64 processedBytes = 0;
+    const qint64 entriesStartOffset = archive.pos();
+    if (!archive.isSequential()) {
+        for (quint32 index = 0; index < entryCount; ++index) {
+            quint8 rawType = 0;
+            QString relativePath;
+            stream >> rawType >> relativePath;
+            if (stream.status() != QDataStream::Ok) {
+                if (errorMessage != nullptr) {
+                    *errorMessage = QStringLiteral("读取备份包条目失败。");
+                }
+                return false;
+            }
+            if (static_cast<ArchiveEntryType>(rawType) == ArchiveEntryType::File) {
+                quint64 fileSize = 0;
+                stream >> fileSize;
+                if (stream.status() != QDataStream::Ok) {
+                    if (errorMessage != nullptr) {
+                        *errorMessage = QStringLiteral("读取备份包文件大小失败：%1").arg(relativePath);
+                    }
+                    return false;
+                }
+                totalFileBytes += fileSize;
+                if (!archive.seek(archive.pos() + static_cast<qint64>(fileSize))) {
+                    if (errorMessage != nullptr) {
+                        *errorMessage = QStringLiteral("备份包文件数据不完整：%1").arg(relativePath);
+                    }
+                    return false;
+                }
+            }
+        }
+        if (!archive.seek(entriesStartOffset)) {
+            if (errorMessage != nullptr) {
+                *errorMessage = QStringLiteral("无法重新定位备份包读取位置。");
+            }
+            return false;
+        }
+        stream.setStatus(QDataStream::Ok);
+    }
+    if (progressCallback) {
+        progressCallback(0, totalFileBytes);
+    }
+
     for (quint32 index = 0; index < entryCount; ++index) {
         quint8 rawType = 0;
         QString relativePath;
@@ -362,7 +455,13 @@ bool BackupArchive::extractToDirectory(const QString &archivePath,
                 }
                 return false;
             }
-            if (!extractFile(&archive, targetPath, fileSize, errorMessage)) {
+            if (!extractFile(&archive,
+                             targetPath,
+                             fileSize,
+                             &processedBytes,
+                             totalFileBytes,
+                             progressCallback,
+                             errorMessage)) {
                 return false;
             }
         } else {
@@ -371,6 +470,9 @@ bool BackupArchive::extractToDirectory(const QString &archivePath,
             }
             return false;
         }
+    }
+    if (progressCallback) {
+        progressCallback(totalFileBytes, totalFileBytes);
     }
     return true;
 }

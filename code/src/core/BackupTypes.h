@@ -1,10 +1,24 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QString>
 #include <QStringList>
 
 namespace backup {
+
+enum class CompressionAlgorithm
+{
+    Rle = 1,
+    Huffman = 2,
+    Deflate = 3,
+    Lz4 = 4
+};
+
+enum class EncryptionAlgorithm
+{
+    XChaCha20Poly1305Ietf = 1
+};
 
 struct FilterConfig
 {
@@ -27,12 +41,17 @@ struct BackupConfig
     enum class OutputMode
     {
         Directory,
-        Package
+        Package,
+        CompressedPackage,
+        EncryptedCompressedPackage
     };
 
     QString sourcePath;
     QString targetRootDir;
     OutputMode outputMode = OutputMode::Directory;
+    CompressionAlgorithm compressionAlgorithm = CompressionAlgorithm::Deflate;
+    EncryptionAlgorithm encryptionAlgorithm = EncryptionAlgorithm::XChaCha20Poly1305Ietf;
+    QByteArray encryptionPassword;
     FilterConfig filter;
 };
 
@@ -41,6 +60,7 @@ struct RestoreConfig
     QString backupDir;
     QString restoreDir;
     bool overwriteExisting = false;
+    QByteArray encryptionPassword;
 };
 
 struct FileEntry

@@ -46,6 +46,8 @@ private:
     QLineEdit *backupSourceEdit_ = nullptr;
     QLineEdit *backupTargetEdit_ = nullptr;
     QComboBox *backupOutputModeComboBox_ = nullptr;
+    QComboBox *compressionAlgorithmComboBox_ = nullptr;
+    QComboBox *encryptionAlgorithmComboBox_ = nullptr;
     QLineEdit *extensionFilterEdit_ = nullptr;
     QLineEdit *nameFilterEdit_ = nullptr;
     QSpinBox *minSizeSpinBox_ = nullptr;

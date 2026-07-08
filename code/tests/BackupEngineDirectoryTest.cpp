@@ -620,10 +620,18 @@ void BackupEngineDirectoryTest::progressCallbackReportsStartAndFinish()
     QVERIFY(!progressValues.isEmpty());
     QCOMPARE(progressValues.first(), 0);
     QCOMPARE(progressValues.last(), 100);
+    bool hasIntermediateProgress = false;
+    int previousValue = progressValues.first();
     for (int value : progressValues) {
         QVERIFY(value >= 0);
         QVERIFY(value <= 100);
+        QVERIFY(value >= previousValue);
+        if (value > 0 && value < 100) {
+            hasIntermediateProgress = true;
+        }
+        previousValue = value;
     }
+    QVERIFY(hasIntermediateProgress);
 }
 
 QTEST_MAIN(BackupEngineDirectoryTest)

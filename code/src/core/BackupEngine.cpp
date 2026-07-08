@@ -1,6 +1,8 @@
 #include "core/BackupEngine.h"
 
 #include "core/BackupArchive.h"
+#include "core/CompressionStrategy.h"
+#include "core/EncryptionStrategy.h"
 #include "core/FileScanner.h"
 #include "core/WindowsLinkHelper.h"
 
@@ -11,6 +13,7 @@
 #include <QFileDevice>
 #include <QFileInfo>
 #include <QHash>
+#include <QSaveFile>
 #include <QSet>
 #include <QTemporaryDir>
 
@@ -165,6 +168,33 @@ QString internalTargetRelativePathFor(const QString &linkPath,
 
 } // namespace
 
+class BackupEngineProgressRangeGuard
+{
+public:
+    BackupEngineProgressRangeGuard(BackupEngine &engine, int base, int span)
+        : engine_(engine),
+          previousBase_(engine.progressBase_),
+          previousSpan_(engine.progressSpan_)
+    {
+        engine_.progressBase_ = qBound(0, base, 100);
+        engine_.progressSpan_ = qBound(0, span, 100 - engine_.progressBase_);
+    }
+
+    BackupEngineProgressRangeGuard(const BackupEngineProgressRangeGuard &) = delete;
+    BackupEngineProgressRangeGuard &operator=(const BackupEngineProgressRangeGuard &) = delete;
+
+    ~BackupEngineProgressRangeGuard()
+    {
+        engine_.progressBase_ = previousBase_;
+        engine_.progressSpan_ = previousSpan_;
+    }
+
+private:
+    BackupEngine &engine_;
+    int previousBase_ = 0;
+    int previousSpan_ = 100;
+};
+
 void BackupEngine::setLogCallback(LogCallback callback)
 {
     logCallback_ = std::move(callback);
@@ -177,7 +207,7 @@ void BackupEngine::setProgressCallback(ProgressCallback callback)
 
 OperationResult BackupEngine::backupDirectory(const BackupConfig &config)
 {
-    if (config.outputMode == BackupConfig::OutputMode::Package) {
+    if (config.outputMode != BackupConfig::OutputMode::Directory) {
         return backupPackage(config);
     }
 
@@ -387,8 +417,34 @@ OperationResult BackupEngine::backupDirectory(const BackupConfig &config)
             continue;
         }
 
+        const int itemStart = completedItems;
+        const auto reportFileStageProgress = [this, itemStart, totalItems](int stageStart,
+                                                                           int stageSpan,
+                                                                           quint64 processedBytes,
+                                                                           quint64 totalBytes) {
+            const int stagePercent = totalBytes == 0
+                                         ? stageStart + stageSpan
+                                         : stageStart
+                                               + static_cast<int>(
+                                                   (static_cast<long double>(processedBytes)
+                                                    / static_cast<long double>(totalBytes))
+                                                   * static_cast<long double>(stageSpan));
+            const int percent = totalItems <= 0
+                                    ? 100
+                                    : static_cast<int>(
+                                        (static_cast<qint64>(itemStart) * 100
+                                         + qBound(0, stagePercent, 100))
+                                        / totalItems);
+            reportProgressPercent(percent);
+        };
+
         QString hashError;
-        const QString hash = hashFile(sourcePath, &hashError);
+        const QString hash = hashFile(sourcePath,
+                                      &hashError,
+                                      [&reportFileStageProgress](quint64 processedBytes,
+                                                                 quint64 totalBytes) {
+                                          reportFileStageProgress(0, 45, processedBytes, totalBytes);
+                                      });
         if (hash.isEmpty()) {
             result.message = hashError;
             return result;
@@ -400,7 +456,11 @@ OperationResult BackupEngine::backupDirectory(const BackupConfig &config)
                                   targetPath,
                                   fileInfo.lastModified(),
                                   false,
-                                  &copyError)) {
+                                  &copyError,
+                                  [&reportFileStageProgress](quint64 processedBytes,
+                                                             quint64 totalBytes) {
+                                      reportFileStageProgress(45, 55, processedBytes, totalBytes);
+                                  })) {
             result.message = copyError;
             return result;
         }
@@ -475,6 +535,12 @@ OperationResult BackupEngine::backupPackage(const BackupConfig &config)
         return result;
     }
 
+    const bool encrypted = config.outputMode == BackupConfig::OutputMode::EncryptedCompressedPackage;
+    if (encrypted && config.encryptionPassword.isEmpty()) {
+        result.message = QStringLiteral("加密备份需要输入密码。");
+        return result;
+    }
+
     QTemporaryDir temporaryRoot;
     if (!temporaryRoot.isValid()) {
         result.message = QStringLiteral("无法创建临时打包目录。");
@@ -485,38 +551,139 @@ OperationResult BackupEngine::backupPackage(const BackupConfig &config)
     directoryConfig.outputMode = BackupConfig::OutputMode::Directory;
     directoryConfig.targetRootDir = temporaryRoot.path();
 
+    const bool compressed = config.outputMode == BackupConfig::OutputMode::CompressedPackage;
+    const bool needsCompression = compressed || encrypted;
+    const int directoryProgressSpan = encrypted ? 35 : (needsCompression ? 45 : 50);
+    const int archiveProgressSpan = encrypted ? 25 : (needsCompression ? 30 : 50);
+    const int compressionProgressSpan = encrypted ? 20 : (needsCompression ? 25 : 0);
+    const int encryptionProgressSpan = encrypted ? 20 : 0;
+
     writeLog(QStringLiteral("正在生成临时目录备份，用于打包为 qbak。"));
-    OperationResult directoryResult = backupDirectory(directoryConfig);
+    OperationResult directoryResult;
+    {
+        BackupEngineProgressRangeGuard progressGuard(*this, 0, directoryProgressSpan);
+        directoryResult = backupDirectory(directoryConfig);
+    }
     if (!directoryResult.success) {
         return directoryResult;
     }
 
     QString errorMessage;
-    const QString packagePath = createPackagePath(targetRoot.absolutePath(),
-                                                  QFileInfo(directoryResult.outputPath).fileName(),
-                                                  &errorMessage);
-    if (packagePath.isEmpty()) {
+    const QString baseName = QFileInfo(directoryResult.outputPath).fileName();
+    const QString outputPath = createPackagePath(
+        targetRoot.absolutePath(),
+        baseName,
+        QString::fromLatin1(encrypted
+                                ? EncryptionArchive::kExtension
+                                : (compressed ? CompressionArchive::kExtension : BackupArchive::kExtension)),
+        &errorMessage);
+    if (outputPath.isEmpty()) {
         directoryResult.success = false;
         directoryResult.message = errorMessage;
         directoryResult.outputPath.clear();
         return directoryResult;
     }
 
-    writeLog(QStringLiteral("正在生成 qbak 备份包：%1").arg(packagePath));
-    if (!BackupArchive::createFromDirectory(directoryResult.outputPath, packagePath, &errorMessage)) {
-        directoryResult.success = false;
-        directoryResult.message = errorMessage;
-        directoryResult.outputPath.clear();
-        return directoryResult;
+    const QString qbakPath = needsCompression
+                                 ? QDir(temporaryRoot.path()).filePath(
+                                       QStringLiteral("%1.%2")
+                                           .arg(baseName, QString::fromLatin1(BackupArchive::kExtension)))
+                                 : outputPath;
+    const QString qbakzPath = encrypted
+                                  ? QDir(temporaryRoot.path()).filePath(
+                                        QStringLiteral("%1.%2")
+                                            .arg(baseName, QString::fromLatin1(CompressionArchive::kExtension)))
+                                  : outputPath;
+
+    writeLog(QStringLiteral("正在生成 qbak 备份包：%1").arg(qbakPath));
+    {
+        BackupEngineProgressRangeGuard progressGuard(*this,
+                                                     directoryProgressSpan,
+                                                     archiveProgressSpan);
+        if (!BackupArchive::createFromDirectory(directoryResult.outputPath,
+                                                qbakPath,
+                                                &errorMessage,
+                                                [this](quint64 processedBytes,
+                                                       quint64 totalBytes) {
+                                                    reportProgressBytes(processedBytes, totalBytes);
+                                                })) {
+            directoryResult.success = false;
+            directoryResult.message = errorMessage;
+            directoryResult.outputPath.clear();
+            return directoryResult;
+        }
+    }
+
+    if (needsCompression) {
+        writeLog(QStringLiteral("正在使用 %1 压缩 qbak 备份包：%2")
+                     .arg(CompressionStrategyFactory::displayName(config.compressionAlgorithm), qbakzPath));
+        {
+            BackupEngineProgressRangeGuard progressGuard(*this,
+                                                         directoryProgressSpan + archiveProgressSpan,
+                                                         compressionProgressSpan);
+            if (!CompressionArchive::compressFile(qbakPath,
+                                                  qbakzPath,
+                                                  config.compressionAlgorithm,
+                                                  &errorMessage,
+                                                  [this](quint64 processedBytes,
+                                                         quint64 totalBytes) {
+                                                      reportProgressBytes(processedBytes, totalBytes);
+                                                  })) {
+                directoryResult.success = false;
+                directoryResult.message = errorMessage;
+                directoryResult.outputPath.clear();
+                return directoryResult;
+            }
+        }
+    }
+
+    if (encrypted) {
+        writeLog(QStringLiteral("正在使用 %1 加密 qbakz 备份包：%2")
+                     .arg(EncryptionStrategyFactory::displayName(config.encryptionAlgorithm), outputPath));
+        {
+            BackupEngineProgressRangeGuard progressGuard(*this,
+                                                         directoryProgressSpan + archiveProgressSpan
+                                                             + compressionProgressSpan,
+                                                         encryptionProgressSpan);
+            if (!EncryptionArchive::encryptFile(qbakzPath,
+                                                outputPath,
+                                                config.encryptionPassword,
+                                                config.encryptionAlgorithm,
+                                                &errorMessage,
+                                                [this](quint64 processedBytes,
+                                                       quint64 totalBytes) {
+                                                    reportProgressBytes(processedBytes, totalBytes);
+                                                })) {
+                directoryResult.success = false;
+                directoryResult.message = errorMessage;
+                directoryResult.outputPath.clear();
+                return directoryResult;
+            }
+        }
     }
 
     reportProgress(1, 1);
-    directoryResult.outputPath = packagePath;
-    directoryResult.message = QStringLiteral("打包备份完成：生成 qbak 文件，记录普通文件 %1 个，目录条目 %2 个，符号链接 %3 个，硬链接 %4 个。")
-                                  .arg(directoryResult.processedFiles)
-                                  .arg(directoryResult.processedDirectories)
-                                  .arg(directoryResult.processedLinks)
-                                  .arg(directoryResult.processedHardLinks);
+    directoryResult.outputPath = outputPath;
+    directoryResult.message = encrypted
+                                  ? QStringLiteral("加密备份完成：生成 qbakze 文件，压缩算法 %1，加密算法 %2，记录普通文件 %3 个，目录条目 %4 个，符号链接 %5 个，硬链接 %6 个。")
+                                        .arg(CompressionStrategyFactory::displayName(config.compressionAlgorithm))
+                                        .arg(EncryptionStrategyFactory::displayName(config.encryptionAlgorithm))
+                                        .arg(directoryResult.processedFiles)
+                                        .arg(directoryResult.processedDirectories)
+                                        .arg(directoryResult.processedLinks)
+                                        .arg(directoryResult.processedHardLinks)
+                              : compressed
+                                  ? QStringLiteral("压缩备份完成：生成 qbakz 文件，压缩算法 %1，记录普通文件 %2 个，目录条目 %3 个，符号链接 %4 个，硬链接 %5 个。")
+                                        .arg(CompressionStrategyFactory::displayName(config.compressionAlgorithm))
+                                        .arg(directoryResult.processedFiles)
+                                        .arg(directoryResult.processedDirectories)
+                                        .arg(directoryResult.processedLinks)
+                                        .arg(directoryResult.processedHardLinks)
+                                  : QStringLiteral("打包备份完成：生成 qbak 文件，记录普通文件 %1 个，目录条目 %2 个，符号链接 %3 个，硬链接 %4 个。")
+                                        .arg(directoryResult.processedFiles)
+                                        .arg(directoryResult.processedDirectories)
+                                        .arg(directoryResult.processedLinks)
+                                        .arg(directoryResult.processedHardLinks);
     return directoryResult;
 }
 
@@ -527,28 +694,91 @@ OperationResult BackupEngine::restoreDirectory(const RestoreConfig &config)
 
     const QFileInfo backupPathInfo(config.backupDir);
     if (backupPathInfo.isFile()) {
-        if (!BackupArchive::isArchivePath(config.backupDir)) {
-            result.message = QStringLiteral("所选文件不是受支持的 qbak 备份包。");
+        const bool isQbak = BackupArchive::isArchivePath(config.backupDir);
+        const bool isQbakz = CompressionArchive::isCompressedPath(config.backupDir);
+        const bool isQbakze = EncryptionArchive::isEncryptedPath(config.backupDir);
+        if (!isQbak && !isQbakz && !isQbakze) {
+            result.message = QStringLiteral("所选文件不是受支持的 qbak/qbakz/qbakze 备份包。");
+            return result;
+        }
+        if (isQbakze && config.encryptionPassword.isEmpty()) {
+            result.message = QStringLiteral("还原加密备份包需要输入密码。");
             return result;
         }
 
         QTemporaryDir temporaryRoot;
         if (!temporaryRoot.isValid()) {
-            result.message = QStringLiteral("无法创建临时解包目录。");
+            result.message = QStringLiteral("无法创建临时还原目录。");
             return result;
         }
 
         QString errorMessage;
-        writeLog(QStringLiteral("正在解包 qbak 备份包：%1").arg(backupPathInfo.absoluteFilePath()));
-        if (!BackupArchive::extractToDirectory(backupPathInfo.absoluteFilePath(),
-                                               temporaryRoot.path(),
-                                               &errorMessage)) {
-            result.message = errorMessage;
-            return result;
+        QString qbakzPath = backupPathInfo.absoluteFilePath();
+        QString qbakPath = backupPathInfo.absoluteFilePath();
+        if (isQbakze) {
+            qbakzPath = QDir(temporaryRoot.path()).filePath(
+                QStringLiteral("decrypted.%1").arg(QString::fromLatin1(CompressionArchive::kExtension)));
+            writeLog(QStringLiteral("正在解密 qbakze 备份包：%1").arg(backupPathInfo.absoluteFilePath()));
+            {
+                BackupEngineProgressRangeGuard progressGuard(*this, 0, 25);
+                if (!EncryptionArchive::decryptFile(backupPathInfo.absoluteFilePath(),
+                                                    qbakzPath,
+                                                    config.encryptionPassword,
+                                                    &errorMessage,
+                                                    [this](quint64 processedBytes,
+                                                           quint64 totalBytes) {
+                                                        reportProgressBytes(processedBytes, totalBytes);
+                                                    })) {
+                    result.message = errorMessage;
+                    return result;
+                }
+            }
+        }
+
+        const bool needsDecompression = isQbakz || isQbakze;
+        if (needsDecompression) {
+            qbakPath = QDir(temporaryRoot.path()).filePath(
+                QStringLiteral("decompressed.%1").arg(QString::fromLatin1(BackupArchive::kExtension)));
+            writeLog(QStringLiteral("正在解压 qbakz 备份包：%1").arg(qbakzPath));
+            {
+                BackupEngineProgressRangeGuard progressGuard(*this, isQbakze ? 25 : 0, isQbakze ? 25 : 30);
+                if (!CompressionArchive::decompressFile(qbakzPath,
+                                                        qbakPath,
+                                                        &errorMessage,
+                                                        [this](quint64 processedBytes,
+                                                               quint64 totalBytes) {
+                                                            reportProgressBytes(processedBytes,
+                                                                                totalBytes);
+                                                        })) {
+                    result.message = errorMessage;
+                    return result;
+                }
+            }
+        }
+
+        const QString extractedBackupDir = QDir(temporaryRoot.path()).filePath("backup");
+        writeLog(QStringLiteral("正在解包 qbak 备份包：%1").arg(qbakPath));
+        {
+            BackupEngineProgressRangeGuard progressGuard(*this,
+                                                         isQbakze ? 50 : (isQbakz ? 30 : 0),
+                                                         isQbakze ? 25 : (isQbakz ? 30 : 40));
+            if (!BackupArchive::extractToDirectory(qbakPath,
+                                                   extractedBackupDir,
+                                                   &errorMessage,
+                                                   [this](quint64 processedBytes,
+                                                          quint64 totalBytes) {
+                                                       reportProgressBytes(processedBytes, totalBytes);
+                                                   })) {
+                result.message = errorMessage;
+                return result;
+            }
         }
 
         RestoreConfig directoryConfig = config;
-        directoryConfig.backupDir = temporaryRoot.path();
+        directoryConfig.backupDir = extractedBackupDir;
+        BackupEngineProgressRangeGuard progressGuard(*this,
+                                                     isQbakze ? 75 : (isQbakz ? 60 : 40),
+                                                     isQbakze ? 25 : (isQbakz ? 40 : 60));
         return restoreDirectory(directoryConfig);
     }
 
@@ -628,18 +858,51 @@ OperationResult BackupEngine::restoreDirectory(const RestoreConfig &config)
             continue;
         }
 
+        const int itemStart = completedItems;
+        const auto reportFileStageProgress = [this, itemStart, totalItems](int stageStart,
+                                                                           int stageSpan,
+                                                                           quint64 processedBytes,
+                                                                           quint64 totalBytes) {
+            const int stagePercent = totalBytes == 0
+                                         ? stageStart + stageSpan
+                                         : stageStart
+                                               + static_cast<int>(
+                                                   (static_cast<long double>(processedBytes)
+                                                    / static_cast<long double>(totalBytes))
+                                                   * static_cast<long double>(stageSpan));
+            const int percent = totalItems <= 0
+                                    ? 100
+                                    : static_cast<int>(
+                                        (static_cast<qint64>(itemStart) * 100
+                                         + qBound(0, stagePercent, 100))
+                                        / totalItems);
+            reportProgressPercent(percent);
+        };
+
         QString copyError;
         if (!copyFileWithMetadata(sourcePath,
                                   targetPath,
                                   entry.lastModified,
                                   config.overwriteExisting,
-                                  &copyError)) {
+                                  &copyError,
+                                  [&reportFileStageProgress](quint64 processedBytes,
+                                                             quint64 totalBytes) {
+                                      reportFileStageProgress(0, 60, processedBytes, totalBytes);
+                                  })) {
             result.message = copyError;
             return result;
         }
 
         QString hashError;
-        const QString restoredHash = hashFile(targetPath, &hashError);
+        const QString restoredHash = hashFile(targetPath,
+                                              &hashError,
+                                              [&reportFileStageProgress](quint64 processedBytes,
+                                                                         quint64 totalBytes) {
+                                                  reportFileStageProgress(60,
+                                                                          40,
+                                                                          processedBytes,
+                                                                          totalBytes);
+                                              });
         if (restoredHash.isEmpty()) {
             result.message = hashError;
             return result;
@@ -732,6 +995,7 @@ QString BackupEngine::createBackupDir(const QString &targetRootDir, QString *err
 
 QString BackupEngine::createPackagePath(const QString &targetRootDir,
                                         const QString &baseName,
+                                        const QString &extension,
                                         QString *errorMessage) const
 {
     QDir targetRoot(targetRootDir);
@@ -745,14 +1009,17 @@ QString BackupEngine::createPackagePath(const QString &targetRootDir,
     const QString normalizedBaseName = baseName.trimmed().isEmpty()
                                            ? QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss")
                                            : baseName.trimmed();
+    const QString normalizedExtension = extension.startsWith('.')
+                                            ? extension.mid(1)
+                                            : extension;
     for (int suffix = 0; suffix < 1000; ++suffix) {
         const QString fileName = suffix == 0
                                      ? QStringLiteral("%1.%2")
-                                           .arg(normalizedBaseName, QString::fromLatin1(BackupArchive::kExtension))
+                                           .arg(normalizedBaseName, normalizedExtension)
                                      : QStringLiteral("%1_%2.%3")
                                            .arg(normalizedBaseName)
                                            .arg(suffix)
-                                           .arg(QString::fromLatin1(BackupArchive::kExtension));
+                                           .arg(normalizedExtension);
         const QString packagePath = targetRoot.filePath(fileName);
         if (!QFileInfo::exists(packagePath)) {
             return packagePath;
@@ -760,12 +1027,14 @@ QString BackupEngine::createPackagePath(const QString &targetRootDir,
     }
 
     if (errorMessage != nullptr) {
-        *errorMessage = QStringLiteral("无法创建唯一的 qbak 备份包文件名。");
+        *errorMessage = QStringLiteral("无法创建唯一的备份包文件名。");
     }
     return {};
 }
 
-QString BackupEngine::hashFile(const QString &filePath, QString *errorMessage) const
+QString BackupEngine::hashFile(const QString &filePath,
+                               QString *errorMessage,
+                               const ByteProgressCallback &progressCallback) const
 {
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -777,6 +1046,11 @@ QString BackupEngine::hashFile(const QString &filePath, QString *errorMessage) c
     }
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
+    const quint64 totalBytes = static_cast<quint64>(QFileInfo(filePath).size());
+    quint64 processedBytes = 0;
+    if (progressCallback) {
+        progressCallback(processedBytes, totalBytes);
+    }
     while (!file.atEnd()) {
         const QByteArray data = file.read(kReadBufferSize);
         if (file.error() != QFileDevice::NoError) {
@@ -787,8 +1061,15 @@ QString BackupEngine::hashFile(const QString &filePath, QString *errorMessage) c
             return {};
         }
         hash.addData(data);
+        processedBytes += static_cast<quint64>(data.size());
+        if (progressCallback) {
+            progressCallback(processedBytes, totalBytes);
+        }
     }
 
+    if (progressCallback) {
+        progressCallback(totalBytes, totalBytes);
+    }
     return QString::fromLatin1(hash.result().toHex());
 }
 
@@ -796,7 +1077,8 @@ bool BackupEngine::copyFileWithMetadata(const QString &sourcePath,
                                         const QString &targetPath,
                                         const QDateTime &lastModified,
                                         bool overwriteExisting,
-                                        QString *errorMessage) const
+                                        QString *errorMessage,
+                                        const ByteProgressCallback &progressCallback) const
 {
     const QFileInfo targetInfo(targetPath);
     if (!QDir().mkpath(targetInfo.absolutePath())) {
@@ -827,16 +1109,60 @@ bool BackupEngine::copyFileWithMetadata(const QString &sourcePath,
         }
     }
 
-    if (!QFile::copy(sourcePath, targetPath)) {
+    QFile sourceFile(sourcePath);
+    if (!sourceFile.open(QIODevice::ReadOnly)) {
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("复制文件失败：%1 -> %2").arg(sourcePath, targetPath);
+            *errorMessage = QStringLiteral("无法读取源文件：%1，原因：%2").arg(sourcePath, sourceFile.errorString());
         }
         return false;
     }
 
-    QFile targetFile(targetPath);
-    if (targetFile.open(QIODevice::ReadWrite)) {
-        targetFile.setFileTime(lastModified.toUTC(), QFileDevice::FileModificationTime);
+    QSaveFile targetFile(targetPath);
+    if (!targetFile.open(QIODevice::WriteOnly)) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("无法创建目标文件：%1，原因：%2").arg(targetPath, targetFile.errorString());
+        }
+        return false;
+    }
+
+    const quint64 totalBytes = static_cast<quint64>(QFileInfo(sourcePath).size());
+    quint64 processedBytes = 0;
+    if (progressCallback) {
+        progressCallback(processedBytes, totalBytes);
+    }
+    while (!sourceFile.atEnd()) {
+        const QByteArray chunk = sourceFile.read(kReadBufferSize);
+        if (chunk.isEmpty() && sourceFile.error() != QFileDevice::NoError) {
+            if (errorMessage != nullptr) {
+                *errorMessage = QStringLiteral("读取源文件失败：%1，原因：%2").arg(sourcePath, sourceFile.errorString());
+            }
+            return false;
+        }
+        if (targetFile.write(chunk) != chunk.size()) {
+            if (errorMessage != nullptr) {
+                *errorMessage = QStringLiteral("写入目标文件失败：%1，原因：%2").arg(targetPath, targetFile.errorString());
+            }
+            return false;
+        }
+        processedBytes += static_cast<quint64>(chunk.size());
+        if (progressCallback) {
+            progressCallback(processedBytes, totalBytes);
+        }
+    }
+
+    if (!targetFile.commit()) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("保存目标文件失败：%1，原因：%2").arg(targetPath, targetFile.errorString());
+        }
+        return false;
+    }
+
+    QFile writtenFile(targetPath);
+    if (writtenFile.open(QIODevice::ReadWrite)) {
+        writtenFile.setFileTime(lastModified.toUTC(), QFileDevice::FileModificationTime);
+    }
+    if (progressCallback) {
+        progressCallback(totalBytes, totalBytes);
     }
     return true;
 }
@@ -1094,15 +1420,35 @@ QString BackupEngine::filesDirForBackup(const QString &backupDir) const
 
 void BackupEngine::reportProgress(int processed, int total) const
 {
-    if (!progressCallback_) {
-        return;
-    }
     if (total <= 0) {
-        progressCallback_(100);
+        reportProgressPercent(100);
         return;
     }
 
-    progressCallback_(qBound(0, (processed * 100) / total, 100));
+    reportProgressPercent(qBound(0, (processed * 100) / total, 100));
+}
+
+void BackupEngine::reportProgressPercent(int percent) const
+{
+    if (!progressCallback_) {
+        return;
+    }
+
+    const int boundedPercent = qBound(0, percent, 100);
+    const int mappedPercent = progressBase_ + (boundedPercent * progressSpan_) / 100;
+    progressCallback_(qBound(0, mappedPercent, 100));
+}
+
+void BackupEngine::reportProgressBytes(quint64 processedBytes, quint64 totalBytes) const
+{
+    if (totalBytes == 0) {
+        reportProgressPercent(100);
+        return;
+    }
+
+    const long double ratio = static_cast<long double>(processedBytes)
+                              / static_cast<long double>(totalBytes);
+    reportProgressPercent(static_cast<int>(qMin<long double>(ratio * 100.0L, 100.0L)));
 }
 
 void BackupEngine::writeLog(const QString &message) const

@@ -5,6 +5,18 @@
 #include <QThread>
 
 namespace backup {
+namespace {
+
+void clearPassword(QByteArray *password)
+{
+    if (password == nullptr || password->isEmpty()) {
+        return;
+    }
+    password->fill('\0');
+    password->clear();
+}
+
+} // namespace
 
 BackupManager::BackupManager(QObject *parent)
     : QObject(parent)
@@ -42,9 +54,17 @@ void BackupManager::startTask(Operation operation,
         return;
     }
 
-    workerThread_ = QThread::create([this, operation, backupConfig, restoreConfig]() {
+    workerThread_ = QThread::create([this,
+                                      operation,
+                                      backupConfigCopy = backupConfig,
+                                      restoreConfigCopy = restoreConfig]() mutable {
         BackupEngine engine;
-        engine.setProgressCallback([this](int percent) {
+        int lastProgress = -1;
+        engine.setProgressCallback([this, &lastProgress](int percent) {
+            if (percent == lastProgress) {
+                return;
+            }
+            lastProgress = percent;
             emit progressChanged(percent);
         });
         engine.setLogCallback([this](const QString &message) {
@@ -52,8 +72,10 @@ void BackupManager::startTask(Operation operation,
         });
 
         const OperationResult result = operation == Operation::Backup
-                                           ? engine.backupDirectory(backupConfig)
-                                           : engine.restoreDirectory(restoreConfig);
+                                           ? engine.backupDirectory(backupConfigCopy)
+                                           : engine.restoreDirectory(restoreConfigCopy);
+        clearPassword(&backupConfigCopy.encryptionPassword);
+        clearPassword(&restoreConfigCopy.encryptionPassword);
         if (!result.outputPath.isEmpty()) {
             emit logMessage(QStringLiteral("输出位置：%1").arg(result.outputPath));
         }

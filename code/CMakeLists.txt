@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(BackupMaster VERSION 0.1 LANGUAGES CXX)
+project(BackupMaster VERSION 0.1 LANGUAGES C CXX)
 
 if(WIN32)
     enable_language(RC)
@@ -17,9 +17,31 @@ set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test)
 
+set(LIBSODIUM_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libsodium")
+add_library(libsodium SHARED IMPORTED)
+set_target_properties(libsodium PROPERTIES
+    IMPORTED_IMPLIB "${LIBSODIUM_ROOT}/lib/libsodium.dll.a"
+    IMPORTED_LOCATION "${LIBSODIUM_ROOT}/bin/libsodium-26.dll"
+    INTERFACE_INCLUDE_DIRECTORIES "${LIBSODIUM_ROOT}/include"
+)
+
+add_library(lz4 STATIC
+    third_party/lz4/lz4.c
+)
+target_include_directories(lz4 PUBLIC third_party/lz4)
+set_target_properties(lz4 PROPERTIES
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF
+)
+
 set(BACKUP_CORE_SOURCES
     src/core/BackupArchive.h
     src/core/BackupArchive.cpp
+    src/core/CompressionStrategy.h
+    src/core/CompressionStrategy.cpp
+    src/core/EncryptionStrategy.h
+    src/core/EncryptionStrategy.cpp
     src/core/BackupEngine.h
     src/core/BackupEngine.cpp
     src/core/BackupManifest.h
@@ -36,6 +58,7 @@ set(BACKUP_CORE_SOURCES
 add_library(backup_core STATIC ${BACKUP_CORE_SOURCES})
 target_include_directories(backup_core PUBLIC src)
 target_link_libraries(backup_core PUBLIC Qt6::Core)
+target_link_libraries(backup_core PRIVATE lz4 libsodium)
 if(WIN32)
     target_link_libraries(backup_core PUBLIC shell32)
 endif()
@@ -77,6 +100,16 @@ qt_add_executable(code
 target_link_libraries(code PRIVATE Qt6::Widgets backup_core)
 
 if(WIN32)
+    add_custom_command(TARGET code POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:libsodium>"
+                "$<TARGET_FILE_DIR:code>"
+        COMMENT "Copying libsodium runtime for code.exe"
+        VERBATIM
+    )
+endif()
+
+if(WIN32)
     set_target_properties(code PROPERTIES WIN32_EXECUTABLE TRUE)
 
     get_target_property(QT_QMAKE_EXECUTABLE Qt6::qmake IMPORTED_LOCATION)
@@ -106,6 +139,15 @@ function(add_backup_test target_name source_file)
     )
 
     target_link_libraries(${target_name} PRIVATE Qt6::Test backup_core)
+    if(WIN32)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:libsodium>"
+                    "$<TARGET_FILE_DIR:${target_name}>"
+            COMMENT "Copying libsodium runtime for ${target_name}"
+            VERBATIM
+        )
+    endif()
     add_test(NAME ${target_name} COMMAND ${target_name})
     set(updated_test_targets ${BACKUP_TEST_TARGETS})
     list(APPEND updated_test_targets ${target_name})
@@ -117,12 +159,16 @@ add_backup_test(backup_manifest_tests tests/BackupManifestTest.cpp)
 add_backup_test(backup_engine_directory_tests tests/BackupEngineDirectoryTest.cpp)
 add_backup_test(backup_package_tests tests/BackupPackageTest.cpp)
 add_backup_test(backup_restore_behavior_tests tests/BackupRestoreBehaviorTest.cpp)
+add_backup_test(compression_strategy_tests tests/CompressionStrategyTest.cpp)
+add_backup_test(encryption_strategy_tests tests/EncryptionStrategyTest.cpp)
 
 get_filename_component(CXX_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 foreach(test_target IN LISTS BACKUP_TEST_TARGETS)
     set_tests_properties(${test_target} PROPERTIES
         ENVIRONMENT_MODIFICATION
-            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${CXX_RUNTIME_DIR}"
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+            "PATH=path_list_prepend:${CXX_RUNTIME_DIR}"
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:libsodium>"
     )
 endforeach()
 

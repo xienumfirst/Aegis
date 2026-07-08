@@ -19,6 +19,12 @@ private slots:
     void preservesTree();
     void filterKeepsOnlyMatchingFiles();
     void preservesSymbolicAndHardLinks();
+    void compressedPackageRoundTrip_data();
+    void compressedPackageRoundTrip();
+    void packageProgressReportsIntermediateValues();
+    void encryptedPackageRoundTrip();
+    void encryptedPackageRejectsWrongPassword();
+    void encryptedPackageProgressReportsIntermediateValues();
     void rejectsInvalidPackageFile();
     void rejectsTruncatedPackage();
     void rejectsPackageWithTooManyEntries();
@@ -146,6 +152,199 @@ void BackupPackageTest::preservesSymbolicAndHardLinks()
     writeFile(restoredOriginal, "changed-after-package-restore");
     QCOMPARE(readFile(restoredHardLink), QByteArray("changed-after-package-restore"));
     QCOMPARE(readFile(restoredSymbolicLink), QByteArray("changed-after-package-restore"));
+}
+
+void BackupPackageTest::compressedPackageRoundTrip_data()
+{
+    QTest::addColumn<int>("algorithm");
+
+    QTest::newRow("rle") << static_cast<int>(backup::CompressionAlgorithm::Rle);
+    QTest::newRow("huffman") << static_cast<int>(backup::CompressionAlgorithm::Huffman);
+    QTest::newRow("deflate") << static_cast<int>(backup::CompressionAlgorithm::Deflate);
+    QTest::newRow("lz4") << static_cast<int>(backup::CompressionAlgorithm::Lz4);
+}
+
+void BackupPackageTest::compressedPackageRoundTrip()
+{
+    QFETCH(int, algorithm);
+
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    const QString restoreDir = QDir(tempDir.path()).filePath("restore");
+    makeDir(QDir(sourceDir).filePath("nested/empty"));
+    writeFile(QDir(sourceDir).filePath("repeated.txt"), QByteArray(2048, 'x'));
+
+    QByteArray binaryData;
+    for (int value = 0; value < 256; ++value) {
+        binaryData.append(static_cast<char>(value));
+    }
+    writeFile(QDir(sourceDir).filePath("nested/data.bin"), binaryData);
+
+    backup::BackupConfig config = makeBackupConfig(sourceDir, backupDir);
+    config.outputMode = backup::BackupConfig::OutputMode::CompressedPackage;
+    config.compressionAlgorithm = static_cast<backup::CompressionAlgorithm>(algorithm);
+
+    backup::BackupEngine engine;
+    const backup::OperationResult backupResult = engine.backupDirectory(config);
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+    QCOMPARE(backupResult.processedFiles, 2);
+    QCOMPARE(backupResult.processedDirectories, 2);
+    QVERIFY(QFileInfo(backupResult.outputPath).isFile());
+    QCOMPARE(QFileInfo(backupResult.outputPath).suffix(), QStringLiteral("qbakz"));
+
+    const backup::OperationResult restoreResult =
+        engine.restoreDirectory(makeRestoreConfig(backupResult.outputPath, restoreDir));
+    QVERIFY2(restoreResult.success, qPrintable(restoreResult.message));
+    QCOMPARE(restoreResult.processedFiles, 2);
+    QCOMPARE(readFile(QDir(restoreDir).filePath("repeated.txt")), QByteArray(2048, 'x'));
+    QCOMPARE(readFile(QDir(restoreDir).filePath("nested/data.bin")), binaryData);
+    QVERIFY(QFileInfo(QDir(restoreDir).filePath("nested/empty")).isDir());
+}
+
+void BackupPackageTest::packageProgressReportsIntermediateValues()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    makeDir(sourceDir);
+    writeFile(QDir(sourceDir).filePath("large-ish.bin"), QByteArray(3 * 1024 * 1024, 'p'));
+
+    backup::BackupConfig config = makeBackupConfig(sourceDir, backupDir);
+    config.outputMode = backup::BackupConfig::OutputMode::CompressedPackage;
+    config.compressionAlgorithm = backup::CompressionAlgorithm::Lz4;
+
+    QList<int> progressValues;
+    backup::BackupEngine engine;
+    engine.setProgressCallback([&progressValues](int percent) {
+        progressValues.append(percent);
+    });
+
+    const backup::OperationResult backupResult = engine.backupDirectory(config);
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+    QVERIFY(!progressValues.isEmpty());
+    QCOMPARE(progressValues.first(), 0);
+    QCOMPARE(progressValues.last(), 100);
+
+    bool hasIntermediateProgress = false;
+    int previousValue = progressValues.first();
+    for (int value : progressValues) {
+        QVERIFY(value >= 0);
+        QVERIFY(value <= 100);
+        QVERIFY(value >= previousValue);
+        if (value > 0 && value < 100) {
+            hasIntermediateProgress = true;
+        }
+        previousValue = value;
+    }
+    QVERIFY(hasIntermediateProgress);
+}
+
+void BackupPackageTest::encryptedPackageRoundTrip()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    const QString restoreDir = QDir(tempDir.path()).filePath("restore");
+    makeDir(QDir(sourceDir).filePath("nested"));
+    writeFile(QDir(sourceDir).filePath("hello.txt"), "encrypted package");
+    writeFile(QDir(sourceDir).filePath("nested/data.bin"), QByteArray(4096, 'e'));
+
+    backup::BackupConfig config = makeBackupConfig(sourceDir, backupDir);
+    config.outputMode = backup::BackupConfig::OutputMode::EncryptedCompressedPackage;
+    config.compressionAlgorithm = backup::CompressionAlgorithm::Lz4;
+    config.encryptionAlgorithm = backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf;
+    config.encryptionPassword = QByteArray("package-password");
+
+    backup::BackupEngine engine;
+    const backup::OperationResult backupResult = engine.backupDirectory(config);
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+    QVERIFY(QFileInfo(backupResult.outputPath).isFile());
+    QCOMPARE(QFileInfo(backupResult.outputPath).suffix(), QStringLiteral("qbakze"));
+
+    backup::RestoreConfig restoreConfig =
+        makeRestoreConfig(backupResult.outputPath, restoreDir);
+    restoreConfig.encryptionPassword = QByteArray("package-password");
+    const backup::OperationResult restoreResult = engine.restoreDirectory(restoreConfig);
+    QVERIFY2(restoreResult.success, qPrintable(restoreResult.message));
+    QCOMPARE(readFile(QDir(restoreDir).filePath("hello.txt")), QByteArray("encrypted package"));
+    QCOMPARE(readFile(QDir(restoreDir).filePath("nested/data.bin")), QByteArray(4096, 'e'));
+}
+
+void BackupPackageTest::encryptedPackageRejectsWrongPassword()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    const QString restoreDir = QDir(tempDir.path()).filePath("restore");
+    makeDir(sourceDir);
+    writeFile(QDir(sourceDir).filePath("secret.txt"), "secret");
+
+    backup::BackupConfig config = makeBackupConfig(sourceDir, backupDir);
+    config.outputMode = backup::BackupConfig::OutputMode::EncryptedCompressedPackage;
+    config.compressionAlgorithm = backup::CompressionAlgorithm::Lz4;
+    config.encryptionPassword = QByteArray("right-password");
+
+    backup::BackupEngine engine;
+    const backup::OperationResult backupResult = engine.backupDirectory(config);
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+
+    backup::RestoreConfig restoreConfig =
+        makeRestoreConfig(backupResult.outputPath, restoreDir);
+    restoreConfig.encryptionPassword = QByteArray("wrong-password");
+    const backup::OperationResult restoreResult = engine.restoreDirectory(restoreConfig);
+    QVERIFY(!restoreResult.success);
+    QVERIFY(!QFileInfo::exists(QDir(restoreDir).filePath("secret.txt")));
+}
+
+void BackupPackageTest::encryptedPackageProgressReportsIntermediateValues()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    makeDir(sourceDir);
+    writeFile(QDir(sourceDir).filePath("large-ish.bin"), QByteArray(3 * 1024 * 1024, 'p'));
+
+    backup::BackupConfig config = makeBackupConfig(sourceDir, backupDir);
+    config.outputMode = backup::BackupConfig::OutputMode::EncryptedCompressedPackage;
+    config.compressionAlgorithm = backup::CompressionAlgorithm::Lz4;
+    config.encryptionAlgorithm = backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf;
+    config.encryptionPassword = QByteArray("progress-password");
+
+    QList<int> progressValues;
+    backup::BackupEngine engine;
+    engine.setProgressCallback([&progressValues](int percent) {
+        progressValues.append(percent);
+    });
+
+    const backup::OperationResult backupResult = engine.backupDirectory(config);
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+    QVERIFY(!progressValues.isEmpty());
+    QCOMPARE(progressValues.first(), 0);
+    QCOMPARE(progressValues.last(), 100);
+
+    bool hasIntermediateProgress = false;
+    int previousValue = progressValues.first();
+    for (int value : progressValues) {
+        QVERIFY(value >= 0);
+        QVERIFY(value <= 100);
+        QVERIFY(value >= previousValue);
+        if (value > 0 && value < 100) {
+            hasIntermediateProgress = true;
+        }
+        previousValue = value;
+    }
+    QVERIFY(hasIntermediateProgress);
 }
 
 void BackupPackageTest::rejectsInvalidPackageFile()
