@@ -18,6 +18,7 @@ public:
     void setStages(const QStringList &stages);
     void setDirection(Direction direction);
     void setStage(int stageIndex);
+    void advanceToStage(int stageIndex);
     void reset();
 
 protected:

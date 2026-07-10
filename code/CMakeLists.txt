@@ -38,6 +38,8 @@ set_target_properties(lz4 PROPERTIES
 set(BACKUP_CORE_SOURCES
     src/core/BackupArchive.h
     src/core/BackupArchive.cpp
+    src/core/CompressionArchive.h
+    src/core/CompressionArchive.cpp
     src/core/CompressionStrategy.h
     src/core/CompressionStrategy.cpp
     src/core/EncryptionStrategy.h
@@ -165,6 +167,7 @@ add_backup_test(backup_engine_directory_tests tests/BackupEngineDirectoryTest.cp
 add_backup_test(backup_package_tests tests/BackupPackageTest.cpp)
 add_backup_test(backup_restore_behavior_tests tests/BackupRestoreBehaviorTest.cpp)
 add_backup_test(compression_strategy_tests tests/CompressionStrategyTest.cpp)
+add_backup_test(compression_archive_tests tests/CompressionArchiveTest.cpp)
 add_backup_test(encryption_strategy_tests tests/EncryptionStrategyTest.cpp)
 
 get_filename_component(CXX_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)

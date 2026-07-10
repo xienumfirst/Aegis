@@ -821,13 +821,8 @@ void MainWindow::startBackup()
     {
         backupPipeline_->setStage(0);
     }
-    if (restorePipeline_ != nullptr)
-    {
-        restorePipeline_->reset();
-    }
     appendLog(QStringLiteral("准备开始备份。"));
     handleProgressChanged(0);
-    switchPage(2);
     backupManager_->startBackup(config);
     clearPassword(&config.encryptionPassword);
 }
@@ -873,13 +868,8 @@ void MainWindow::startRestore()
     {
         restorePipeline_->setStage(0);
     }
-    if (backupPipeline_ != nullptr)
-    {
-        backupPipeline_->reset();
-    }
     appendLog(QStringLiteral("准备开始还原。"));
     handleProgressChanged(0);
-    switchPage(2);
     backupManager_->startRestore(config);
     clearPassword(&config.encryptionPassword);
 }
@@ -899,6 +889,7 @@ void MainWindow::handleTaskFinished(bool success, const QString &message)
         }
     }
     updateStatusPill(activeTask_, success);
+    lastTask_ = activeTask_;
 
     if (success)
     {
@@ -915,26 +906,11 @@ void MainWindow::handleTaskFinished(bool success, const QString &message)
                           message);
     }
     activeTask_ = ActiveTask::None;
+    updateDisplayedProgress();
 }
 
 void MainWindow::setBusy(bool busy)
 {
-    if (stackedWidget_ != nullptr)
-    {
-        stackedWidget_->setEnabled(!busy);
-    }
-    if (backupNavButton_ != nullptr)
-    {
-        backupNavButton_->setEnabled(!busy);
-    }
-    if (restoreNavButton_ != nullptr)
-    {
-        restoreNavButton_->setEnabled(!busy);
-    }
-    if (logNavButton_ != nullptr)
-    {
-        logNavButton_->setEnabled(!busy);
-    }
     if (primaryActionButton_ != nullptr)
     {
         const bool actionPage = stackedWidget_ != nullptr && (stackedWidget_->currentIndex() == 0 || stackedWidget_->currentIndex() == 1);
@@ -980,6 +956,7 @@ void MainWindow::switchPage(int index)
     }
     stackedWidget_->setCurrentIndex(index);
     updateNavigation(index);
+    updateDisplayedProgress();
     if (primaryActionButton_ != nullptr)
     {
         const bool backupPage = index == 0;
@@ -1016,13 +993,44 @@ void MainWindow::updateNavigation(int index)
 void MainWindow::handleProgressChanged(int percent)
 {
     const int boundedPercent = qBound(0, percent, 100);
+    if (activeTask_ == ActiveTask::Backup)
+    {
+        backupProgress_ = boundedPercent;
+    }
+    else if (activeTask_ == ActiveTask::Restore)
+    {
+        restoreProgress_ = boundedPercent;
+    }
+    updateDisplayedProgress();
+}
+
+void MainWindow::updateDisplayedProgress()
+{
+    int percent = 0;
+    const int pageIndex = stackedWidget_ != nullptr ? stackedWidget_->currentIndex() : 0;
+    if (pageIndex == 0)
+    {
+        percent = backupProgress_;
+    }
+    else if (pageIndex == 1)
+    {
+        percent = restoreProgress_;
+    }
+    else
+    {
+        const ActiveTask task = activeTask_ != ActiveTask::None ? activeTask_ : lastTask_;
+        percent = task == ActiveTask::Backup
+                      ? backupProgress_
+                      : (task == ActiveTask::Restore ? restoreProgress_ : 0);
+    }
+
     if (progressBar_ != nullptr)
     {
-        progressBar_->setValue(boundedPercent);
+        progressBar_->setValue(percent);
     }
     if (progressPercentLabel_ != nullptr)
     {
-        progressPercentLabel_->setText(QStringLiteral("%1%").arg(boundedPercent));
+        progressPercentLabel_->setText(QStringLiteral("%1%").arg(percent));
     }
 }
 
@@ -1032,27 +1040,27 @@ void MainWindow::updatePipelineFromLog(const QString &message)
     {
         if (message.contains(QStringLiteral("备份完成")))
         {
-            backupPipeline_->setStage(4);
-        }
-        else if (message.contains(QStringLiteral("扫描")))
-        {
-            backupPipeline_->setStage(0);
-        }
-        else if (message.contains(QStringLiteral("筛选")))
-        {
-            backupPipeline_->setStage(1);
-        }
-        else if (message.contains(QStringLiteral("压缩")))
-        {
-            backupPipeline_->setStage(2);
+            backupPipeline_->advanceToStage(4);
         }
         else if (message.contains(QStringLiteral("加密")))
         {
-            backupPipeline_->setStage(3);
+            backupPipeline_->advanceToStage(3);
         }
-        else if (message.contains(QStringLiteral("生成 qbak")) || message.contains(QStringLiteral("备份目录")) || message.contains(QStringLiteral("已备份")) || message.contains(QStringLiteral("写入")))
+        else if (message.contains(QStringLiteral("压缩")))
         {
-            backupPipeline_->setStage(4);
+            backupPipeline_->advanceToStage(2);
+        }
+        else if (message.contains(QStringLiteral("备份目录："))
+                 || message.contains(QStringLiteral("已记录"))
+                 || message.contains(QStringLiteral("已备份"))
+                 || message.contains(QStringLiteral("生成 qbak"))
+                 || message.contains(QStringLiteral("筛选")))
+        {
+            backupPipeline_->advanceToStage(1);
+        }
+        else if (message.contains(QStringLiteral("扫描")))
+        {
+            backupPipeline_->advanceToStage(0);
         }
         return;
     }
@@ -1061,23 +1069,26 @@ void MainWindow::updatePipelineFromLog(const QString &message)
     {
         if (message.contains(QStringLiteral("还原完成")))
         {
-            restorePipeline_->setStage(4);
+            restorePipeline_->advanceToStage(4);
         }
-        else if (message.contains(QStringLiteral("还原加密")) || message.contains(QStringLiteral("解密")))
+        else if (message.contains(QStringLiteral("正在还原"))
+                 || message.contains(QStringLiteral("已还原")))
         {
-            restorePipeline_->setStage(2);
+            restorePipeline_->advanceToStage(4);
         }
-        else if (message.contains(QStringLiteral("解压")))
+        else if (message.contains(QStringLiteral("解压"))
+                 || message.contains(QStringLiteral("解包")))
         {
-            restorePipeline_->setStage(3);
+            restorePipeline_->advanceToStage(3);
         }
-        else if (message.contains(QStringLiteral("解包")) || message.contains(QStringLiteral("校验")))
+        else if (message.contains(QStringLiteral("解密")))
         {
-            restorePipeline_->setStage(1);
+            restorePipeline_->advanceToStage(2);
         }
-        else if (message.contains(QStringLiteral("正在还原")) || message.contains(QStringLiteral("已还原")))
+        else if (message.contains(QStringLiteral("校验"))
+                 || message.contains(QStringLiteral("预检查")))
         {
-            restorePipeline_->setStage(4);
+            restorePipeline_->advanceToStage(1);
         }
     }
 }

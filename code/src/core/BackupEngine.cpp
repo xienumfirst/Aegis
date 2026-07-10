@@ -15,6 +15,7 @@
 #include "core/BackupEngine.h"
 
 #include "core/BackupArchive.h"
+#include "core/CompressionArchive.h"
 #include "core/CompressionStrategy.h"
 #include "core/EncryptionStrategy.h"
 #include "core/FileSystemUtils.h"

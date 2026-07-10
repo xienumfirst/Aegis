@@ -2,48 +2,44 @@
 
 ## 压缩与大文件支持
 
-### 1. qbakz 当前是整包内存压缩
+### 1. qbakz 分块压缩（已完成）
 
-当前 `CompressionArchive::compressFile()` 会先把完整 `.qbak` 文件读入内存，再调用压缩策略生成完整压缩结果，最后写出 `.qbakz`。
+`.qbakz` 已升级为不兼容旧格式的 V2 分块容器，魔数为 `QBAKZ002`。
 
-影响：
+当前实现：
 
-- 大文件备份会占用大量内存。
-- 几 GB 以上文件可能导致内存不足。
-- 当前实现更适合课程演示和中小文件，不适合几十 GB 级数据。
+- 每次读取 4 MB `.qbak` 数据，每块独立调用现有压缩策略。
+- 每块记录原始大小、存储大小和存储模式。
+- 压缩结果不小于原始块时直接使用 Raw 模式，避免不可压缩数据膨胀。
+- 压缩和解压过程中增量计算 SHA-256，并在文件尾部校验完整原始数据。
+- 使用 `QSaveFile`，压缩包损坏时不会提交不完整的解压输出。
+- 总文件大小使用 `quint64`，内存只保存当前块及其压缩结果。
 
-建议方案：
-
-- 将 `.qbakz` 改为分块压缩格式。
-- 每次读取固定大小块，例如 4 MB 或 8 MB。
-- 每块独立压缩，并在 `.qbakz` 中记录块原始大小、压缩后大小和压缩数据。
-- 解压时逐块还原为临时 `.qbak`，再走已有 qbak 解包还原流程。
-
-推荐格式草案：
+V2 格式：
 
 ```text
-magic
+magic: QBAKZ002
 version
 algorithm
 originalSize
-originalSha256
 blockSize
+blockCount
 
-block 1:
+block:
+    mode (Compressed / Raw)
     rawSize
-    compressedSize
-    compressedData
+    storedSize
+    payload
 
-block 2:
-    rawSize
-    compressedSize
-    compressedData
-...
+footerMagic: QZEND002
+originalSha256
 ```
 
-### 2. LZ4 当前使用单块 block API
+旧 `QBAKZ001` 整包压缩文件不再兼容。
 
-当前 LZ4 策略使用：
+### 2. LZ4 单块上限（已通过分块解决）
+
+LZ4 策略继续使用：
 
 ```cpp
 LZ4_compressBound()
@@ -51,21 +47,9 @@ LZ4_compress_default()
 LZ4_decompress_safe()
 ```
 
-这是 LZ4 block API，单个输入块存在大小上限。接近或超过约 2 GB 的 `.qbak` 会导致 `LZ4_compressBound()` 返回失败。
+由于每次传入 LZ4 的数据固定不超过 4 MB，不再受到接近 2 GB 的单块大小上限影响。
 
-已观察到的问题：
-
-- 小于约 1.9 GB 的测试文件可以正常压缩和解压。
-- 接近 2 GB 的 zip 文件生成 `.qbak` 后可能超过 LZ4 单块限制，从而报错：
-
-```text
-LZ4 计算压缩缓冲区大小失败。
-```
-
-建议方案：
-
-- 短期：使用分块压缩，继续调用 LZ4 block API，但每块限制在 4 MB 或 8 MB。
-- 中期：引入 LZ4 frame API，支持真正流式压缩。
+LZ4 Frame API 暂不需要引入。后续只有在需要跨块字典、更标准的 LZ4 Frame 互操作格式或直接基于 `QIODevice` 的流式策略时再考虑。
 
 如果引入 LZ4 frame API，需要从 LZ4 源码中补充：
 
@@ -113,32 +97,31 @@ C:/Users/<User>/AppData/Local/Temp/
 
 这样可以减少 C 盘空间压力，也便于用户定位临时文件。
 
-### 4. 压缩算法的流式改造路线
+### 4. 后续流式改造路线
 
-当前策略接口以 `QByteArray` 为核心：
+当前策略接口仍以单块 `QByteArray` 为核心：
 
 ```cpp
 compress(inputBytes)
 decompress(inputBytes)
 ```
 
-后续可升级为流式接口：
+外层 `CompressionArchive` 已负责分块读写，因此当前内存占用已经有界。后续如需消除临时 `.qbak`，可再升级为设备流接口：
 
 ```cpp
 compressStream(inputDevice, outputDevice)
 decompressStream(inputDevice, outputDevice)
 ```
 
-改造建议：
+后续顺序：
 
-- 第一阶段：实现 `.qbakz` 分块压缩，保留现有策略接口，每块单独调用策略。
-- 第二阶段：为 LZ4 接入 frame API，实现真正流式压缩。
-- 第三阶段：Deflate 改为 zlib 流式 API。
-- 第四阶段：Huffman 可选择两遍扫描全局频率表，或使用块级 Huffman。
+- 为 `BackupArchive` 增加面向 `QIODevice` 的打包输出，直接连接压缩器，消除临时 `.qbak`。
+- 需要跨块压缩状态时，为 LZ4 接入 Frame API。
+- Deflate 可改用 zlib 流式 API。
+- Huffman 可选择两遍扫描全局频率表；当前继续使用块级 Huffman。
 
 优先级建议：
 
-1. 先实现 qbakz 分块压缩，解决大文件内存和 LZ4 单块限制。
-2. 再优化临时目录位置，减少 C 盘占用。
-3. 最后考虑 LZ4 frame / zlib / Zstd 等更专业的流式算法接入。
-
+1. 优化临时目录位置，减少 C 盘占用。
+2. 评估打包、压缩、加密之间的 `QIODevice` 流式管线。
+3. 最后考虑 LZ4 Frame / zlib / Zstd 等专业流式算法。

@@ -62,6 +62,16 @@ void PipelineIndicator::setStage(int stageIndex)
     update();
 }
 
+void PipelineIndicator::advanceToStage(int stageIndex)
+{
+    const int boundedStage = qBound(-1, stageIndex, stages_.size() - 1);
+    if (boundedStage <= activeStage_) {
+        return;
+    }
+    activeStage_ = boundedStage;
+    update();
+}
+
 void PipelineIndicator::reset()
 {
     setStage(-1);

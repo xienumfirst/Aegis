@@ -54,6 +54,7 @@ private:
     void switchPage(int index);
     void updateNavigation(int index);
     void handleProgressChanged(int percent);
+    void updateDisplayedProgress();
     void updatePipelineFromLog(const QString &message);
     void updateStatusPill(ActiveTask task, bool success);
 
@@ -82,4 +83,7 @@ private:
     PipelineIndicator *backupPipeline_ = nullptr;
     PipelineIndicator *restorePipeline_ = nullptr;
     ActiveTask activeTask_ = ActiveTask::None;
+    ActiveTask lastTask_ = ActiveTask::None;
+    int backupProgress_ = 0;
+    int restoreProgress_ = 0;
 };

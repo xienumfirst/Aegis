@@ -2,7 +2,7 @@
  * @file CompressionStrategy.h
  * @brief 压缩算法策略接口和实现
  *
- * 定义压缩算法的抽象接口，提供压缩档案处理功能，以及支持的压缩算法工厂。
+ * 定义压缩算法的抽象接口、具体策略所需契约以及压缩算法工厂。
  */
 
 #pragma once
@@ -15,7 +15,6 @@
 #include <QtGlobal>
 
 #include <memory>
-#include <functional>
 
 namespace backup
 {
@@ -108,65 +107,6 @@ namespace backup
          */
         static std::unique_ptr<CompressionStrategy> create(CompressionAlgorithm algorithm,
                                                            QString *errorMessage);
-    };
-
-    /**
-     * @class CompressionArchive
-     * @brief 压缩档案文件操作
-     *
-     * 提供压缩文件的创建和解压功能。压缩档案格式为.qbakz。
-     */
-    class CompressionArchive
-    {
-    public:
-        /// @brief 进度回调函数类型：(已处理字节数, 总字节数)
-        using ProgressCallback = std::function<void(quint64, quint64)>;
-
-        static constexpr const char *kExtension = "qbakz"; ///< 压缩档案文件扩展名
-
-        /**
-         * @brief 判断指定路径是否为压缩档案文件
-         * @param path 文件路径
-         * @return true 如果文件扩展名为.qbakz
-         * @return false 否则
-         */
-        static bool isCompressedPath(const QString &path);
-
-        /**
-         * @brief 压缩文件
-         *
-         * 使用指定的压缩算法将源文件压缩为档案文件。
-         *
-         * @param sourcePath 源文件路径
-         * @param targetPath 输出档案文件路径
-         * @param algorithm 使用的压缩算法
-         * @param errorMessage 错误信息（可选）
-         * @param progressCallback 进度回调（可选）
-         * @return true 压缩成功
-         * @return false 压缩失败，errorMessage中包含错误原因
-         */
-        static bool compressFile(const QString &sourcePath,
-                                 const QString &targetPath,
-                                 CompressionAlgorithm algorithm,
-                                 QString *errorMessage,
-                                 ProgressCallback progressCallback = {});
-
-        /**
-         * @brief 解压文件
-         *
-         * 读取压缩档案文件并解压为原始文件。
-         *
-         * @param sourcePath 压缩档案文件路径
-         * @param targetPath 输出文件路径
-         * @param errorMessage 错误信息（可选）
-         * @param progressCallback 进度回调（可选）
-         * @return true 解压成功
-         * @return false 解压失败，errorMessage中包含错误原因
-         */
-        static bool decompressFile(const QString &sourcePath,
-                                   const QString &targetPath,
-                                   QString *errorMessage,
-                                   ProgressCallback progressCallback = {});
     };
 
 } // namespace backup
