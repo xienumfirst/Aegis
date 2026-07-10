@@ -24,6 +24,9 @@ private slots:
     void externalFileSymbolicLinkKeepsOriginalTarget();
     void filterKeepsLinkExternalWhenTargetExcluded();
     void hardLinksPreserveRestoredRelationship();
+    void restoreUsesMatchingSkippedHardLinkSource();
+    void restoreRejectsMismatchedSkippedHardLinkSource();
+    void restoreSkipsExistingHardLinkTarget();
     void singleHardLinkPathRestoresAsRegularFile();
     void symbolicLinkToHardLinkTargetRestoresToRestoredHardLink();
     void preservesEmptyDirectoryWithoutFilters();
@@ -384,6 +387,122 @@ void BackupEngineDirectoryTest::hardLinksPreserveRestoredRelationship()
 
     writeFile(restoredOriginal, "changed-through-original");
     QCOMPARE(readFile(restoredHardLink), QByteArray("changed-through-original"));
+}
+
+void BackupEngineDirectoryTest::restoreUsesMatchingSkippedHardLinkSource()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    const QString restoreDir = QDir(tempDir.path()).filePath("restore");
+    const QString originalFile = QDir(sourceDir).filePath("a.txt");
+    const QString hardLinkFile = QDir(sourceDir).filePath("b.txt");
+    makeDir(sourceDir);
+    writeFile(originalFile, "shared-data");
+
+    QString error;
+    if (!createTestHardLink(originalFile, hardLinkFile, &error)) {
+        QSKIP(qPrintable(QStringLiteral("当前环境无法创建硬链接：%1").arg(error)));
+    }
+
+    backup::BackupEngine engine;
+    const backup::OperationResult backupResult =
+        engine.backupDirectory(makeBackupConfig(sourceDir, backupDir));
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+    QCOMPARE(backupResult.processedFiles, 1);
+    QCOMPARE(backupResult.processedHardLinks, 1);
+
+    writeFile(QDir(restoreDir).filePath("a.txt"), "shared-data");
+
+    const backup::OperationResult restoreResult =
+        engine.restoreDirectory(makeRestoreConfig(backupResult.outputPath, restoreDir, false));
+    QVERIFY2(restoreResult.success, qPrintable(restoreResult.message));
+    QCOMPARE(restoreResult.processedFiles, 0);
+    QCOMPARE(restoreResult.processedHardLinks, 1);
+    QCOMPARE(restoreResult.skippedFiles, 1);
+
+    const QString restoredOriginal = QDir(restoreDir).filePath("a.txt");
+    const QString restoredHardLink = QDir(restoreDir).filePath("b.txt");
+    QVERIFY(sameFileIdentity(restoredOriginal, restoredHardLink));
+    QCOMPARE(readFile(restoredHardLink), QByteArray("shared-data"));
+}
+
+void BackupEngineDirectoryTest::restoreRejectsMismatchedSkippedHardLinkSource()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    const QString restoreDir = QDir(tempDir.path()).filePath("restore");
+    const QString originalFile = QDir(sourceDir).filePath("a.txt");
+    const QString hardLinkFile = QDir(sourceDir).filePath("b.txt");
+    makeDir(sourceDir);
+    makeDir(QDir(sourceDir).filePath("unrelated-empty-directory"));
+    writeFile(originalFile, "backup-data");
+
+    QString error;
+    if (!createTestHardLink(originalFile, hardLinkFile, &error)) {
+        QSKIP(qPrintable(QStringLiteral("当前环境无法创建硬链接：%1").arg(error)));
+    }
+
+    backup::BackupEngine engine;
+    const backup::OperationResult backupResult =
+        engine.backupDirectory(makeBackupConfig(sourceDir, backupDir));
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+    QCOMPARE(backupResult.processedFiles, 1);
+    QCOMPARE(backupResult.processedHardLinks, 1);
+    QCOMPARE(backupResult.processedDirectories, 1);
+
+    writeFile(QDir(restoreDir).filePath("a.txt"), "stale-data");
+
+    const backup::OperationResult restoreResult =
+        engine.restoreDirectory(makeRestoreConfig(backupResult.outputPath, restoreDir, false));
+    QVERIFY(!restoreResult.success);
+    QVERIFY2(restoreResult.message.contains(QStringLiteral("现有硬链接源与备份清单不一致")),
+             qPrintable(restoreResult.message));
+    QCOMPARE(restoreResult.processedDirectories, 0);
+    QVERIFY(!QFileInfo::exists(QDir(restoreDir).filePath("b.txt")));
+    QVERIFY(!QFileInfo::exists(QDir(restoreDir).filePath("unrelated-empty-directory")));
+}
+
+void BackupEngineDirectoryTest::restoreSkipsExistingHardLinkTarget()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    const QString restoreDir = QDir(tempDir.path()).filePath("restore");
+    const QString originalFile = QDir(sourceDir).filePath("a.txt");
+    const QString hardLinkFile = QDir(sourceDir).filePath("b.txt");
+    makeDir(sourceDir);
+    writeFile(originalFile, "backup-data");
+
+    QString error;
+    if (!createTestHardLink(originalFile, hardLinkFile, &error)) {
+        QSKIP(qPrintable(QStringLiteral("当前环境无法创建硬链接：%1").arg(error)));
+    }
+
+    backup::BackupEngine engine;
+    const backup::OperationResult backupResult =
+        engine.backupDirectory(makeBackupConfig(sourceDir, backupDir));
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+    QCOMPARE(backupResult.processedFiles, 1);
+    QCOMPARE(backupResult.processedHardLinks, 1);
+
+    writeFile(QDir(restoreDir).filePath("b.txt"), "keep-existing-target");
+
+    const backup::OperationResult restoreResult =
+        engine.restoreDirectory(makeRestoreConfig(backupResult.outputPath, restoreDir, false));
+    QVERIFY2(restoreResult.success, qPrintable(restoreResult.message));
+    QCOMPARE(restoreResult.processedFiles, 1);
+    QCOMPARE(restoreResult.processedHardLinks, 0);
+    QCOMPARE(restoreResult.skippedFiles, 1);
+    QCOMPARE(readFile(QDir(restoreDir).filePath("a.txt")), QByteArray("backup-data"));
+    QCOMPARE(readFile(QDir(restoreDir).filePath("b.txt")), QByteArray("keep-existing-target"));
 }
 
 void BackupEngineDirectoryTest::singleHardLinkPathRestoresAsRegularFile()

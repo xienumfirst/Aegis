@@ -108,7 +108,7 @@ C:/Users/<User>/AppData/Local/Temp/
 - 例如在目标目录下创建隐藏临时目录：
 
 ```text
-<target>/.backupmaster_tmp_xxx/
+<target>/.aegis_tmp_xxx/
 ```
 
 这样可以减少 C 盘空间压力，也便于用户定位临时文件。

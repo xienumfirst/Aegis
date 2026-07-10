@@ -3,13 +3,13 @@
   <assemblyIdentity
     version="0.1.0.0"
     processorArchitecture="*"
-    name="BackupMaster"
+    name="Aegis"
     type="win32" />
-  <description>BackupMaster data backup system</description>
+  <description>Aegis data backup system</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <requestedExecutionLevel level="@BACKUPMASTER_EXECUTION_LEVEL@" uiAccess="false" />
+        <requestedExecutionLevel level="@AEGIS_EXECUTION_LEVEL@" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

@@ -88,7 +88,7 @@ void BackupManifestTest::loadsLinkWithoutInternalTargetAsExternal()
     link["lastModified"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
 
     QJsonObject root;
-    root["format"] = "BackupMaster.Manifest";
+    root["format"] = "Aegis.Manifest";
     root["version"] = 1;
     root["createdAt"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     root["sourcePath"] = "source";
@@ -114,7 +114,7 @@ void BackupManifestTest::loadsLegacySourceDir()
     QVERIFY(tempDir.isValid());
 
     QJsonObject root;
-    root["format"] = "BackupMaster.Manifest";
+    root["format"] = "Aegis.Manifest";
     root["version"] = 1;
     root["createdAt"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     root["sourceDir"] = "legacy-source";

@@ -23,16 +23,18 @@ void CompressionStrategyTest::algorithmsRoundTrip_data()
     QTest::addColumn<QByteArray>("input");
 
     QByteArray binary;
-    for (int value = 0; value < 256; ++value) {
+    for (int value = 0; value < 256; ++value)
+    {
         binary.append(static_cast<char>(value));
     }
     binary.append(QByteArray(128, '\0'));
     binary.append(QByteArray(128, 'A'));
 
     const QByteArray repeated("aaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbcccccccccccccccccccc");
-    const QByteArray text("BackupMaster compression strategy round trip text.");
+    const QByteArray text("Aegis compression strategy round trip text.");
 
-    for (backup::CompressionAlgorithm algorithm : backup::CompressionStrategyFactory::supportedAlgorithms()) {
+    for (backup::CompressionAlgorithm algorithm : backup::CompressionStrategyFactory::supportedAlgorithms())
+    {
         const QString name = backup::CompressionStrategyFactory::displayName(algorithm);
         QTest::newRow(qPrintable(name + "-empty")) << static_cast<int>(algorithm) << QByteArray();
         QTest::newRow(qPrintable(name + "-text")) << static_cast<int>(algorithm) << text;

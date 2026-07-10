@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(BackupMaster VERSION 0.1 LANGUAGES C CXX)
+project(Aegis VERSION 0.1 LANGUAGES C CXX)
 
 if(WIN32)
     enable_language(RC)
 endif()
 
-option(BACKUPMASTER_ELEVATE_ON_START "Request administrator privileges when launching the Windows GUI" OFF)
+option(AEGIS_ELEVATE_ON_START "Request administrator privileges when launching the Windows GUI" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,6 +47,8 @@ set(BACKUP_CORE_SOURCES
     src/core/BackupManifest.h
     src/core/BackupManifest.cpp
     src/core/BackupTypes.h
+    src/core/FileSystemUtils.h
+    src/core/FileSystemUtils.cpp
     src/core/FileScanner.h
     src/core/FileScanner.cpp
     src/core/WindowsLinkHelper.h
@@ -67,30 +69,33 @@ set(APP_SOURCES
     src/main.cpp
     src/gui/MainWindow.h
     src/gui/MainWindow.cpp
+    src/gui/PipelineIndicator.h
+    src/gui/PipelineIndicator.cpp
+    src/gui/Theme.h
     resources/app.qrc
 )
 
 if(WIN32)
-    set(BACKUPMASTER_EXECUTION_LEVEL "asInvoker")
-    if(BACKUPMASTER_ELEVATE_ON_START)
-        set(BACKUPMASTER_EXECUTION_LEVEL "requireAdministrator")
+    set(AEGIS_EXECUTION_LEVEL "asInvoker")
+    if(AEGIS_ELEVATE_ON_START)
+        set(AEGIS_EXECUTION_LEVEL "requireAdministrator")
     endif()
 
-    set(BACKUPMASTER_GENERATED_RESOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    set(BACKUPMASTER_MANIFEST_FILE "${BACKUPMASTER_GENERATED_RESOURCE_DIR}/app.manifest")
-    set(BACKUPMASTER_RC_FILE "${BACKUPMASTER_GENERATED_RESOURCE_DIR}/app.rc")
-    file(TO_CMAKE_PATH "${BACKUPMASTER_MANIFEST_FILE}" BACKUPMASTER_MANIFEST_FILE_RC)
+    set(AEGIS_GENERATED_RESOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    set(AEGIS_MANIFEST_FILE "${AEGIS_GENERATED_RESOURCE_DIR}/app.manifest")
+    set(AEGIS_RC_FILE "${AEGIS_GENERATED_RESOURCE_DIR}/app.rc")
+    file(TO_CMAKE_PATH "${AEGIS_MANIFEST_FILE}" AEGIS_MANIFEST_FILE_RC)
 
     configure_file(resources/app.manifest.in
-                   "${BACKUPMASTER_MANIFEST_FILE}"
+                   "${AEGIS_MANIFEST_FILE}"
                    @ONLY)
     configure_file(resources/app.rc.in
-                   "${BACKUPMASTER_RC_FILE}"
+                   "${AEGIS_RC_FILE}"
                    @ONLY)
-    set_source_files_properties("${BACKUPMASTER_RC_FILE}"
-        PROPERTIES OBJECT_DEPENDS "${BACKUPMASTER_MANIFEST_FILE}"
+    set_source_files_properties("${AEGIS_RC_FILE}"
+        PROPERTIES OBJECT_DEPENDS "${AEGIS_MANIFEST_FILE}"
     )
-    list(APPEND APP_SOURCES "${BACKUPMASTER_RC_FILE}")
+    list(APPEND APP_SOURCES "${AEGIS_RC_FILE}")
 endif()
 
 qt_add_executable(code
