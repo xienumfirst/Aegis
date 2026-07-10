@@ -3,6 +3,7 @@
 #include <QMainWindow>
 
 class QCheckBox;
+class QCloseEvent;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -10,11 +11,14 @@ class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
+class QSystemTrayIcon;
 class QTextEdit;
 class QWidget;
+class AutomationPage;
 class PipelineIndicator;
 
 namespace backup {
+class AutomaticBackupService;
 class BackupManager;
 }
 
@@ -25,6 +29,9 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
 private slots:
     void selectBackupSourceFile();
@@ -57,12 +64,16 @@ private:
     void updateDisplayedProgress();
     void updatePipelineFromLog(const QString &message);
     void updateStatusPill(ActiveTask task, bool success);
+    void setupSystemTray();
+    void updateAutomaticStatus(const QString &taskId, const QString &status);
 
     backup::BackupManager *backupManager_ = nullptr;
+    backup::AutomaticBackupService *automaticBackupService_ = nullptr;
     QStackedWidget *stackedWidget_ = nullptr;
     QPushButton *backupNavButton_ = nullptr;
     QPushButton *restoreNavButton_ = nullptr;
     QPushButton *logNavButton_ = nullptr;
+    QPushButton *automationNavButton_ = nullptr;
     QPushButton *primaryActionButton_ = nullptr;
     QLabel *statusPillLabel_ = nullptr;
     QLabel *progressPercentLabel_ = nullptr;
@@ -82,8 +93,13 @@ private:
     QProgressBar *progressBar_ = nullptr;
     PipelineIndicator *backupPipeline_ = nullptr;
     PipelineIndicator *restorePipeline_ = nullptr;
+    AutomationPage *automationPage_ = nullptr;
+    QSystemTrayIcon *trayIcon_ = nullptr;
     ActiveTask activeTask_ = ActiveTask::None;
     ActiveTask lastTask_ = ActiveTask::None;
     int backupProgress_ = 0;
     int restoreProgress_ = 0;
+    int automaticProgress_ = 0;
+    bool allowClose_ = false;
+    bool trayHintShown_ = false;
 };

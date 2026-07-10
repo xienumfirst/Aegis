@@ -8,6 +8,17 @@ class QThread;
 
 namespace backup {
 
+struct BackupExecutionOptions
+{
+    QString retentionRoot;
+    int maxRetainedVersions = 0;
+
+    bool retentionEnabled() const
+    {
+        return !retentionRoot.isEmpty() && maxRetainedVersions > 0;
+    }
+};
+
 class BackupManager : public QObject
 {
     Q_OBJECT
@@ -17,13 +28,19 @@ public:
     ~BackupManager() override;
 
     bool isRunning() const;
-    void startBackup(const BackupConfig &config);
-    void startRestore(const RestoreConfig &config);
+    bool startBackup(const BackupConfig &config,
+                     const QString &requestId = {},
+                     const BackupExecutionOptions &options = {});
+    bool startRestore(const RestoreConfig &config, const QString &requestId = {});
 
 signals:
-    void progressChanged(int percent);
-    void logMessage(const QString &message);
-    void taskFinished(bool success, const QString &message);
+    void progressChanged(const QString &requestId, int percent);
+    void logMessage(const QString &requestId, const QString &message);
+    void taskFinished(const QString &requestId,
+                      bool success,
+                      const QString &message,
+                      const QString &outputPath,
+                      const QString &postProcessingWarning);
     void runningChanged(bool running);
 
 private:
@@ -33,9 +50,11 @@ private:
         Restore
     };
 
-    void startTask(Operation operation,
+    bool startTask(Operation operation,
                    const BackupConfig &backupConfig,
-                   const RestoreConfig &restoreConfig);
+                   const RestoreConfig &restoreConfig,
+                   const QString &requestId,
+                   const BackupExecutionOptions &options);
 
     QThread *workerThread_ = nullptr;
 };

@@ -49,6 +49,7 @@ set(BACKUP_CORE_SOURCES
     src/core/BackupManifest.h
     src/core/BackupManifest.cpp
     src/core/BackupTypes.h
+    src/core/AutomationTypes.h
     src/core/FileSystemUtils.h
     src/core/FileSystemUtils.cpp
     src/core/FileScanner.h
@@ -57,6 +58,16 @@ set(BACKUP_CORE_SOURCES
     src/core/WindowsLinkHelper.cpp
     src/service/BackupManager.h
     src/service/BackupManager.cpp
+    src/service/AutomationConfigStore.h
+    src/service/AutomationConfigStore.cpp
+    src/service/BackupRetentionManager.h
+    src/service/BackupRetentionManager.cpp
+    src/service/AutomaticBackupService.h
+    src/service/AutomaticBackupService.cpp
+    src/service/SingleInstanceGuard.h
+    src/service/SingleInstanceGuard.cpp
+    src/service/DirectoryChangeMonitor.h
+    src/service/DirectoryChangeMonitor.cpp
 )
 
 add_library(backup_core STATIC ${BACKUP_CORE_SOURCES})
@@ -71,6 +82,10 @@ set(APP_SOURCES
     src/main.cpp
     src/gui/MainWindow.h
     src/gui/MainWindow.cpp
+    src/gui/AutomationPage.h
+    src/gui/AutomationPage.cpp
+    src/gui/FileDialogHelper.h
+    src/gui/FileDialogHelper.cpp
     src/gui/PipelineIndicator.h
     src/gui/PipelineIndicator.cpp
     src/gui/Theme.h
@@ -169,6 +184,12 @@ add_backup_test(backup_restore_behavior_tests tests/BackupRestoreBehaviorTest.cp
 add_backup_test(compression_strategy_tests tests/CompressionStrategyTest.cpp)
 add_backup_test(compression_archive_tests tests/CompressionArchiveTest.cpp)
 add_backup_test(encryption_strategy_tests tests/EncryptionStrategyTest.cpp)
+add_backup_test(automation_config_store_tests tests/AutomationConfigStoreTest.cpp)
+add_backup_test(backup_retention_manager_tests tests/BackupRetentionManagerTest.cpp)
+add_backup_test(backup_manager_tests tests/BackupManagerTest.cpp)
+add_backup_test(automatic_backup_service_tests tests/AutomaticBackupServiceTest.cpp)
+add_backup_test(single_instance_guard_tests tests/SingleInstanceGuardTest.cpp)
+add_backup_test(directory_change_monitor_tests tests/DirectoryChangeMonitorTest.cpp)
 
 get_filename_component(CXX_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 foreach(test_target IN LISTS BACKUP_TEST_TARGETS)

@@ -3,16 +3,20 @@
 #include "core/BackupTypes.h"
 #include "core/CompressionStrategy.h"
 #include "core/EncryptionStrategy.h"
+#include "gui/AutomationPage.h"
+#include "gui/FileDialogHelper.h"
 #include "gui/PipelineIndicator.h"
 #include "gui/Theme.h"
+#include "service/AutomaticBackupService.h"
 #include "service/BackupManager.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFileDialog>
 #include <QFont>
 #include <QFrame>
 #include <QGridLayout>
@@ -21,6 +25,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMenu>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -29,6 +34,7 @@
 #include <QSizePolicy>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QSystemTrayIcon>
 #include <QTextEdit>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -261,23 +267,6 @@ namespace
         return password;
     }
 
-    QString selectDirectoryWithQtDialog(QWidget *parent, const QString &title)
-    {
-        QFileDialog dialog(parent, title);
-        dialog.setFileMode(QFileDialog::Directory);
-        dialog.setOption(QFileDialog::ShowDirsOnly, true);
-        dialog.setOption(QFileDialog::DontResolveSymlinks, true);
-#ifdef Q_OS_WIN
-        dialog.setOption(QFileDialog::DontUseNativeDialog, true);
-#endif
-
-        if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty())
-        {
-            return dialog.selectedFiles().first();
-        }
-        return {};
-    }
-
     QString logColorForMessage(const QString &message)
     {
         if (message.contains(QStringLiteral("失败")) || message.contains(QStringLiteral("无法")) || message.contains(QStringLiteral("错误")) || message.contains(QStringLiteral("缺失")) || message.contains(QStringLiteral("损坏")))
@@ -295,7 +284,8 @@ namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
-      backupManager_(new backup::BackupManager(this))
+      backupManager_(new backup::BackupManager(this)),
+      automaticBackupService_(new backup::AutomaticBackupService(backupManager_, {}, this))
 {
     auto *centralWidget = new QWidget(this);
     centralWidget->setObjectName(QStringLiteral("Root"));
@@ -318,6 +308,8 @@ MainWindow::MainWindow(QWidget *parent)
     stackedWidget_->addWidget(createPageScrollArea(createBackupPage(), stackedWidget_));
     stackedWidget_->addWidget(createPageScrollArea(createRestorePage(), stackedWidget_));
     stackedWidget_->addWidget(createPageScrollArea(createLogPage(), stackedWidget_));
+    automationPage_ = new AutomationPage(automaticBackupService_, stackedWidget_);
+    stackedWidget_->addWidget(createPageScrollArea(automationPage_, stackedWidget_));
     contentLayout->addWidget(stackedWidget_, 1);
 
     auto *progressLayout = new QHBoxLayout();
@@ -357,11 +349,27 @@ MainWindow::MainWindow(QWidget *parent)
     switchPage(0);
 
     connect(backupManager_, &backup::BackupManager::progressChanged,
-            this, &MainWindow::handleProgressChanged);
+            this, [this](const QString &requestId, int percent) {
+                if (requestId.isEmpty()) {
+                    handleProgressChanged(percent);
+                }
+            });
     connect(backupManager_, &backup::BackupManager::logMessage,
-            this, &MainWindow::appendLog);
+            this, [this](const QString &requestId, const QString &message) {
+                appendLog(requestId.isEmpty()
+                              ? message
+                              : QStringLiteral("[自动任务] %1").arg(message));
+            });
     connect(backupManager_, &backup::BackupManager::taskFinished,
-            this, &MainWindow::handleTaskFinished);
+            this, [this](const QString &requestId,
+                         bool success,
+                         const QString &message,
+                         const QString &,
+                         const QString &) {
+                if (requestId.isEmpty()) {
+                    handleTaskFinished(success, message);
+                }
+            });
     connect(backupManager_, &backup::BackupManager::runningChanged,
             this, &MainWindow::setBusy);
     connect(primaryActionButton_, &QPushButton::clicked,
@@ -375,9 +383,30 @@ MainWindow::MainWindow(QWidget *parent)
                 } else if (stackedWidget_->currentIndex() == 1) {
                     startRestore();
                 } });
+    connect(automaticBackupService_, &backup::AutomaticBackupService::logMessage,
+            this, &MainWindow::appendLog);
+    connect(automaticBackupService_, &backup::AutomaticBackupService::jobProgressChanged,
+            this, [this](const QString &, int percent) {
+                automaticProgress_ = qBound(0, percent, 100);
+                updateDisplayedProgress();
+            });
+    connect(automaticBackupService_, &backup::AutomaticBackupService::jobStatusChanged,
+            this, [this](const QString &taskId, const QString &status) {
+                if (status == QStringLiteral("正在备份")) {
+                    automaticProgress_ = 0;
+                }
+                updateAutomaticStatus(taskId, status);
+                updateDisplayedProgress();
+            });
+
+    setupSystemTray();
+    automaticBackupService_->start();
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    automaticBackupService_->stop();
+}
 
 QWidget *MainWindow::createSidebar()
 {
@@ -400,10 +429,12 @@ QWidget *MainWindow::createSidebar()
 
     backupNavButton_ = createNavButton(QStringLiteral("↑\n备份"));
     restoreNavButton_ = createNavButton(QStringLiteral("↓\n还原"));
+    automationNavButton_ = createNavButton(QStringLiteral("◷\n自动"));
     logNavButton_ = createNavButton(QStringLiteral("☰\n日志"));
 
     layout->addWidget(backupNavButton_);
     layout->addWidget(restoreNavButton_);
+    layout->addWidget(automationNavButton_);
     layout->addWidget(logNavButton_);
     layout->addStretch();
 
@@ -416,6 +447,9 @@ QWidget *MainWindow::createSidebar()
     connect(logNavButton_, &QPushButton::clicked,
             this, [this]()
             { switchPage(2); });
+    connect(automationNavButton_, &QPushButton::clicked,
+            this, [this]()
+            { switchPage(3); });
 
     return sidebar;
 }
@@ -688,24 +722,23 @@ QWidget *MainWindow::createLogPage()
 
 void MainWindow::selectBackupSourceFile()
 {
-    QFileDialog dialog(this, QStringLiteral("选择需要备份的文件或链接"));
-    dialog.setFileMode(QFileDialog::ExistingFile);
-    dialog.setOption(QFileDialog::DontResolveSymlinks, true);
+    QStringList filters = {QStringLiteral("所有文件 (*)")};
 #ifdef Q_OS_WIN
-    dialog.setOption(QFileDialog::DontUseNativeDialog, true);
-    dialog.setNameFilters({QStringLiteral("所有文件 (*)"),
-                           QStringLiteral("Windows 快捷方式 (*.lnk)")});
+    filters.append(QStringLiteral("Windows 快捷方式 (*.lnk)"));
 #endif
-
-    if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty())
+    const QString filePath = backup::gui::selectExistingFile(
+        this,
+        QStringLiteral("选择需要备份的文件或链接"),
+        filters);
+    if (!filePath.isEmpty())
     {
-        backupSourceEdit_->setText(dialog.selectedFiles().first());
+        backupSourceEdit_->setText(filePath);
     }
 }
 
 void MainWindow::selectBackupSourceDir()
 {
-    const QString dir = selectDirectoryWithQtDialog(
+    const QString dir = backup::gui::selectExistingDirectory(
         this,
         QStringLiteral("选择需要备份的文件夹或目录链接"));
     if (!dir.isEmpty())
@@ -716,7 +749,8 @@ void MainWindow::selectBackupSourceDir()
 
 void MainWindow::selectBackupTargetDir()
 {
-    const QString dir = selectDirectoryWithQtDialog(this, QStringLiteral("选择备份保存目录"));
+    const QString dir = backup::gui::selectExistingDirectory(
+        this, QStringLiteral("选择备份保存目录"));
     if (!dir.isEmpty())
     {
         backupTargetEdit_->setText(dir);
@@ -725,7 +759,8 @@ void MainWindow::selectBackupTargetDir()
 
 void MainWindow::selectBackupSetDir()
 {
-    const QString dir = selectDirectoryWithQtDialog(this, QStringLiteral("选择备份集目录"));
+    const QString dir = backup::gui::selectExistingDirectory(
+        this, QStringLiteral("选择备份集目录"));
     if (!dir.isEmpty())
     {
         backupSetEdit_->setText(dir);
@@ -734,26 +769,27 @@ void MainWindow::selectBackupSetDir()
 
 void MainWindow::selectBackupPackageFile()
 {
-    QFileDialog dialog(this, QStringLiteral("选择备份包"));
-    dialog.setFileMode(QFileDialog::ExistingFile);
-    dialog.setNameFilters({QStringLiteral("备份包 (*.qbak *.qbakz *.qbakze)"),
-                           QStringLiteral("qbak 备份包 (*.qbak)"),
-                           QStringLiteral("qbakz 压缩备份包 (*.qbakz)"),
-                           QStringLiteral("qbakze 加密备份包 (*.qbakze)"),
-                           QStringLiteral("所有文件 (*)")});
-#ifdef Q_OS_WIN
-    dialog.setOption(QFileDialog::DontUseNativeDialog, true);
-#endif
-
-    if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty())
+    const QStringList filters = {
+        QStringLiteral("备份包 (*.qbak *.qbakz *.qbakze)"),
+        QStringLiteral("qbak 备份包 (*.qbak)"),
+        QStringLiteral("qbakz 压缩备份包 (*.qbakz)"),
+        QStringLiteral("qbakze 加密备份包 (*.qbakze)"),
+        QStringLiteral("所有文件 (*)")
+    };
+    const QString filePath = backup::gui::selectExistingFile(
+        this,
+        QStringLiteral("选择备份包"),
+        filters);
+    if (!filePath.isEmpty())
     {
-        backupSetEdit_->setText(dialog.selectedFiles().first());
+        backupSetEdit_->setText(filePath);
     }
 }
 
 void MainWindow::selectRestoreTargetDir()
 {
-    const QString dir = selectDirectoryWithQtDialog(this, QStringLiteral("选择还原目标目录"));
+    const QString dir = backup::gui::selectExistingDirectory(
+        this, QStringLiteral("选择还原目标目录"));
     if (!dir.isEmpty())
     {
         restoreTargetEdit_->setText(dir);
@@ -988,6 +1024,10 @@ void MainWindow::updateNavigation(int index)
     {
         logNavButton_->setChecked(index == 2);
     }
+    if (automationNavButton_ != nullptr)
+    {
+        automationNavButton_->setChecked(index == 3);
+    }
 }
 
 void MainWindow::handleProgressChanged(int percent)
@@ -1015,6 +1055,10 @@ void MainWindow::updateDisplayedProgress()
     else if (pageIndex == 1)
     {
         percent = restoreProgress_;
+    }
+    else if (pageIndex == 3)
+    {
+        percent = automaticProgress_;
     }
     else
     {
@@ -1121,4 +1165,86 @@ void MainWindow::updateStatusPill(ActiveTask task, bool success)
     statusPillLabel_->setText(
         QStringLiteral("<span style=\"color:%1;\">●</span> 最近%2 刚刚 · %3")
             .arg(statusColor, taskName, statusText));
+}
+
+void MainWindow::setupSystemTray()
+{
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        return;
+    }
+
+    QApplication::setQuitOnLastWindowClosed(false);
+    trayIcon_ = new QSystemTrayIcon(windowIcon(), this);
+    trayIcon_->setToolTip(QStringLiteral("Aegis 数据备份系统"));
+    auto *trayMenu = new QMenu(this);
+    QAction *openAction = trayMenu->addAction(QStringLiteral("打开 Aegis"));
+    trayMenu->addSeparator();
+    QAction *exitAction = trayMenu->addAction(QStringLiteral("退出"));
+    trayIcon_->setContextMenu(trayMenu);
+
+    connect(openAction, &QAction::triggered, this, [this]() {
+        showNormal();
+        raise();
+        activateWindow();
+    });
+    connect(exitAction, &QAction::triggered, this, [this]() {
+        allowClose_ = true;
+        automaticBackupService_->stop();
+        QApplication::quit();
+    });
+    connect(trayIcon_, &QSystemTrayIcon::activated,
+            this, [this](QSystemTrayIcon::ActivationReason reason) {
+                if (reason == QSystemTrayIcon::Trigger
+                    || reason == QSystemTrayIcon::DoubleClick) {
+                    showNormal();
+                    raise();
+                    activateWindow();
+                }
+            });
+    trayIcon_->show();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    if (!allowClose_ && trayIcon_ != nullptr && trayIcon_->isVisible()) {
+        event->ignore();
+        hide();
+        if (!trayHintShown_) {
+            trayIcon_->showMessage(QStringLiteral("Aegis 仍在运行"),
+                                   QStringLiteral("定时与实时备份将在系统托盘中继续工作。"),
+                                   QSystemTrayIcon::Information,
+                                   3000);
+            trayHintShown_ = true;
+        }
+        return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
+void MainWindow::updateAutomaticStatus(const QString &taskId, const QString &status)
+{
+    if (statusPillLabel_ == nullptr) {
+        return;
+    }
+    const bool failed = status.contains(QStringLiteral("失败"));
+    const bool success = status.startsWith(QStringLiteral("成功"));
+    const char *color = failed ? backup::gui::ThemeColors::StateError
+                               : (success ? backup::gui::ThemeColors::StateSuccess
+                                          : backup::gui::ThemeColors::AccentTeal);
+    QString taskType = QStringLiteral("自动备份");
+    for (const backup::ScheduledBackupTask &task : automaticBackupService_->scheduledTasks()) {
+        if (task.id == taskId) {
+            taskType = QStringLiteral("定时备份");
+            break;
+        }
+    }
+    for (const backup::RealtimeBackupTask &task : automaticBackupService_->realtimeTasks()) {
+        if (task.id == taskId) {
+            taskType = QStringLiteral("实时备份");
+            break;
+        }
+    }
+    statusPillLabel_->setText(
+        QStringLiteral("<span style=\"color:%1;\">●</span> %2 · %3")
+            .arg(QString::fromLatin1(color), taskType, status));
 }

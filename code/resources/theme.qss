@@ -421,3 +421,138 @@ QMessageBox#ThemedMessageBox QPushButton#DialogPrimaryButton {
 QMessageBox#ThemedMessageBox {
     min-width: 420px;
 }
+
+QWidget#Root QFrame#AutomationListPanel,
+QWidget#Root QFrame#AutomationEditor {
+    background: #171E27;
+    border: 1px solid #232D39;
+    border-radius: 8px;
+}
+
+QWidget#Root QTabWidget#AutomationTabs::pane {
+    border: 0;
+    background: transparent;
+}
+
+QWidget#Root QTabWidget#AutomationTabs QTabBar::tab {
+    background: transparent;
+    color: #8C99A8;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 10px 22px;
+    min-width: 96px;
+}
+
+QWidget#Root QTabWidget#AutomationTabs QTabBar::tab:selected {
+    color: #3FCDB0;
+    border-bottom-color: #3FCDB0;
+}
+
+QWidget#Root QListWidget#AutomationTaskList {
+    background: transparent;
+    border: 0;
+    outline: 0;
+    padding: 0;
+}
+
+QWidget#Root QListWidget#AutomationTaskList::item {
+    background: #171E27;
+    border: 1px solid #2A3542;
+    border-radius: 8px;
+    padding: 0;
+    margin-bottom: 8px;
+}
+
+QWidget#Root QListWidget#AutomationTaskList::item:selected {
+    background: rgba(63, 205, 176, 0.06);
+    border-color: #3FCDB0;
+}
+
+QWidget#Root QWidget#AutomationTaskCard {
+    background: transparent;
+}
+
+QWidget#Root QLabel#TaskItemTitle {
+    color: #E7ECF2;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+QWidget#Root QLabel#TaskItemSummary {
+    color: #6F7C8B;
+    font-size: 12px;
+}
+
+QWidget#Root QPushButton#AutomationNewButton {
+    background: transparent;
+    border: 1px solid #2A3542;
+    border-radius: 7px;
+    color: #3FCDB0;
+    min-width: 76px;
+    max-width: 76px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0;
+    font-weight: 500;
+}
+
+QWidget#Root QPushButton#AutomationNewButton:hover {
+    background: rgba(63, 205, 176, 0.08);
+    border-color: #3FCDB0;
+}
+
+QWidget#Root QPushButton#AutomationDangerButton {
+    background: transparent;
+    border: 1px solid #E2645B;
+    border-radius: 8px;
+    color: #E2645B;
+    min-width: 112px;
+    max-width: 112px;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0 14px;
+    font-weight: 600;
+}
+
+QWidget#Root QPushButton#AutomationDangerButton:hover {
+    background: rgba(226, 100, 91, 0.10);
+    border-color: #EF786F;
+    color: #EF786F;
+}
+
+QWidget#Root QPushButton#AutomationDangerButton:disabled {
+    background: transparent;
+    border-color: rgba(226, 100, 91, 0.35);
+    color: rgba(226, 100, 91, 0.40);
+}
+
+QWidget#Root QLabel#AutomationMeta {
+    color: #8C99A8;
+}
+
+QWidget#Root QPushButton#AutomationPrimaryButton {
+    background: #3FCDB0;
+    color: #04342C;
+    border: 1px solid #3FCDB0;
+    border-radius: 8px;
+    font-weight: 600;
+    min-width: 104px;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0 16px;
+}
+
+QWidget#Root QPushButton#AutomationPrimaryButton:hover {
+    background: #37BCA1;
+    border-color: #37BCA1;
+}
+
+QWidget#Root QTimeEdit {
+    background: #1E2733;
+    border: 1px solid #2A3542;
+    border-radius: 6px;
+    color: #E7ECF2;
+    min-height: 44px;
+    max-height: 44px;
+    padding: 0 12px;
+}
