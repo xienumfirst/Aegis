@@ -27,6 +27,7 @@ private slots:
     void restoreUsesMatchingSkippedHardLinkSource();
     void restoreRejectsMismatchedSkippedHardLinkSource();
     void restoreSkipsExistingHardLinkTarget();
+    void restoreSkipsExistingSymbolicLinkTarget();
     void singleHardLinkPathRestoresAsRegularFile();
     void symbolicLinkToHardLinkTargetRestoresToRestoredHardLink();
     void preservesEmptyDirectoryWithoutFilters();
@@ -503,6 +504,49 @@ void BackupEngineDirectoryTest::restoreSkipsExistingHardLinkTarget()
     QCOMPARE(restoreResult.skippedFiles, 1);
     QCOMPARE(readFile(QDir(restoreDir).filePath("a.txt")), QByteArray("backup-data"));
     QCOMPARE(readFile(QDir(restoreDir).filePath("b.txt")), QByteArray("keep-existing-target"));
+}
+
+void BackupEngineDirectoryTest::restoreSkipsExistingSymbolicLinkTarget()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString sourceDir = QDir(tempDir.path()).filePath("source");
+    const QString backupDir = QDir(tempDir.path()).filePath("backup");
+    const QString restoreDir = QDir(tempDir.path()).filePath("restore");
+    const QString sourceTarget = QDir(sourceDir).filePath("target.txt");
+    const QString sourceLink = QDir(sourceDir).filePath("link.txt");
+    writeFile(sourceTarget, "backup-target");
+
+    QString error;
+    if (!createTestSymlink(sourceTarget, sourceLink, false, &error)) {
+        QSKIP(qPrintable(QStringLiteral("当前环境无法创建文件符号链接：%1").arg(error)));
+    }
+
+    backup::BackupEngine engine;
+    const backup::OperationResult backupResult =
+        engine.backupDirectory(makeBackupConfig(sourceDir, backupDir));
+    QVERIFY2(backupResult.success, qPrintable(backupResult.message));
+
+    const QString existingTarget = QDir(tempDir.path()).filePath("existing-target.txt");
+    const QString existingLink = QDir(restoreDir).filePath("link.txt");
+    writeFile(existingTarget, "existing-target");
+    if (!createTestSymlink(existingTarget, existingLink, false, &error)) {
+        QSKIP(qPrintable(QStringLiteral("当前环境无法创建已有文件符号链接：%1").arg(error)));
+    }
+
+    const backup::OperationResult restoreResult =
+        engine.restoreDirectory(makeRestoreConfig(backupResult.outputPath,
+                                                  restoreDir,
+                                                  false));
+    QVERIFY2(restoreResult.success, qPrintable(restoreResult.message));
+    QCOMPARE(restoreResult.processedFiles, 1);
+    QCOMPARE(restoreResult.processedLinks, 0);
+    QCOMPARE(restoreResult.skippedFiles, 1);
+    QVERIFY(QFileInfo(existingLink).isSymLink());
+    QCOMPARE(QDir::fromNativeSeparators(readSymlinkTarget(existingLink)),
+             QDir::fromNativeSeparators(existingTarget));
+    QCOMPARE(readFile(existingLink), QByteArray("existing-target"));
 }
 
 void BackupEngineDirectoryTest::singleHardLinkPathRestoresAsRegularFile()

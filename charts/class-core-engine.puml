@@ -1,0 +1,121 @@
+@startuml
+
+title Aegis 核心备份引擎类图
+
+!include class-style.puml
+
+left to right direction
+
+package "backup::core" as CorePackage {
+
+class BackupEngine {
+  +setLogCallback(callback: LogCallback): void
+  +setProgressCallback(callback: ProgressCallback): void
+  +backupDirectory(config: BackupConfig): OperationResult
+  +restoreDirectory(config: RestoreConfig): OperationResult
+  --
+  -backupPackage(config: BackupConfig): OperationResult
+  -createBackupDir(targetRootDir: QString, error: QString*): QString
+  -createPackagePath(targetRootDir: QString, baseName: QString, extension: QString, error: QString*): QString
+  -hashFile(filePath: QString, error: QString*, progress: ByteProgressCallback): QString
+  -copyFileWithMetadata(sourcePath: QString, targetPath: QString, lastModified: QDateTime, overwrite: bool, expectedSha256: QString, error: QString*, progress: ByteProgressCallback): bool
+  -readLinkTarget(linkPath: QString, error: QString*): QString
+  -createLink(entry: LinkEntry, restoreRootDir: QString, overwrite: bool, error: QString*): bool
+  -createHardLink(entry: HardLinkEntry, restoreRootDir: QString, overwrite: bool, error: QString*): bool
+  -filesDirForBackup(backupDir: QString): QString
+  -reportProgress(processed: int, total: int): void
+  -reportProgressPercent(percent: int): void
+  -reportProgressBytes(processedBytes: quint64, totalBytes: quint64): void
+  -writeLog(message: QString): void
+  --
+  -logCallback_: LogCallback
+  -progressCallback_: ProgressCallback
+  -progressBase_: int = 0
+  -progressSpan_: int = 100
+}
+
+class BackupEngineProgressRangeGuard <<RAII>> {
+  +BackupEngineProgressRangeGuard(engine: BackupEngine&, base: int, span: int)
+  +~BackupEngineProgressRangeGuard()
+  -BackupEngineProgressRangeGuard(other): deleted
+  -operator=(other): deleted
+  --
+  -engine_: BackupEngine&
+  -previousBase_: int = 0
+  -previousSpan_: int = 100
+}
+
+class FileScanner {
+  +FileScanner(sourcePath: QString)
+  +sourcePath(): QString
+  +scanFiles(error: QString*): QStringList
+  +scanFiles(filter: FilterConfig, error: QString*): QStringList
+  +scanDirectories(error: QString*): QStringList
+  +scanLinks(error: QString*): QStringList
+  +scanLinks(filter: FilterConfig, error: QString*): QStringList
+  +relativePathFor(absolutePath: QString): QString
+  {static} +normalizeRelativePath(relativePath: QString): QString
+  {static} +isSafeRelativePath(relativePath: QString): bool
+  {static} +isPathInside(parentPath: QString, childPath: QString): bool
+  --
+  {static} -acceptsFilter(fileInfo: QFileInfo, filter: FilterConfig): bool
+  -sourcePath_: QString
+  -sourceIsFile_: bool = false
+  -sourceIsLink_: bool = false
+  -sourceIsDirectoryLink_: bool = false
+}
+
+class BackupManifest {
+  {static} +kFileName: char* = "manifest.json"
+  +BackupManifest()
+  +setSourcePath(sourcePath: QString): void
+  +addFile(entry: FileEntry): void
+  +addDirectory(entry: DirectoryEntry): void
+  +addLink(entry: LinkEntry): void
+  +addHardLink(entry: HardLinkEntry): void
+  +sourcePath(): QString const&
+  +createdAt(): QDateTime const&
+  +files(): QList<FileEntry> const&
+  +directories(): QList<DirectoryEntry> const&
+  +links(): QList<LinkEntry> const&
+  +hardLinks(): QList<HardLinkEntry> const&
+  +saveTo(filePath: QString, error: QString*): bool
+  {static} +loadFrom(filePath: QString, manifest: BackupManifest*, error: QString*): bool
+  --
+  -sourcePath_: QString
+  -createdAt_: QDateTime
+  -files_: QList<FileEntry>
+  -directories_: QList<DirectoryEntry>
+  -links_: QList<LinkEntry>
+  -hardLinks_: QList<HardLinkEntry>
+}
+
+class WindowsLinkHelper <<utility>> {
+  {static} +handleCommandLine(arguments: QStringList, exitCode: int*): bool
+  {static} +createLinkWithElevation(linkPath: QString, targetPath: QString, targetIsDirectory: bool, error: QString*): bool
+  -WindowsLinkHelper(): deleted
+}
+
+class FileSystemUtils <<namespace>> {
+  {static} +pathExistsOnDisk(path: QString): bool
+  {static} +isRegularFileOnDisk(path: QString): bool
+  {static} +isPathChainSafeForRestore(rootPath: QString, relativePath: QString, includeLeaf: bool, error: QString*): bool
+  {static} +isWindowsShortcutFile(fileInfo: QFileInfo): bool
+}
+
+}
+
+class "共享数据模型\n详见 class-data-model.puml" as DataModel <<reference>>
+class "档案与算法组件\n详见压缩、加密类图" as ArchiveClasses <<reference>>
+
+BackupEngine *-- BackupEngineProgressRangeGuard : friend / 临时进度范围
+BackupEngine ..> FileScanner : 创建并调用
+BackupEngine *-- BackupManifest : 构建与加载
+BackupEngine ..> WindowsLinkHelper
+BackupEngine ..> FileSystemUtils
+BackupEngine ..> DataModel
+BackupEngine ..> ArchiveClasses
+FileScanner ..> DataModel : FilterConfig
+BackupManifest *-- DataModel : 文件、目录与链接条目
+
+@enduml

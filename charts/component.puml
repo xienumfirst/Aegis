@@ -1,0 +1,78 @@
+@startuml
+
+title Aegis 数据备份系统总体构件图
+
+allowmixing
+top to bottom direction
+
+skinparam defaultFontName "Microsoft YaHei"
+skinparam componentStyle uml2
+skinparam packageStyle rectangle
+skinparam linetype polyline
+skinparam shadowing false
+skinparam nodesep 45
+skinparam ranksep 55
+
+actor "用户" as User
+
+package "Aegis 桌面应用（code.exe）" as AegisApp {
+    package "表示层" as Presentation {
+        component "桌面外壳\nMainWindow / 托盘 / GUI 辅助" as DesktopGui
+        component "自动任务页面\nAutomationPage" as AutomationPage
+    }
+
+    package "应用服务层（backup_core）" as ServiceLayer {
+        component "备份任务管理器\nBackupManager" as BackupManager
+        component "自动备份服务\nAutomaticBackupService" as AutomaticService
+        component "自动任务基础设施\n配置存储 / 目录监听 / 版本保留" as AutomationSupport
+        component "桌面运行支持\nSingleInstanceGuard" as DesktopSupport
+    }
+
+    package "核心业务层（backup_core）" as CoreLayer {
+        component "备份恢复引擎\nBackupEngine" as BackupEngine
+        component "扫描与清单组件\nFileScanner / BackupManifest" as ScanManifest
+        component "档案处理组件\n打包 / 压缩 / 加密" as ArchivePipeline
+        component "Windows 文件系统适配器\n链接 / 路径 / 权限" as WindowsAdapter
+    }
+}
+
+package "外部运行环境" as Runtime {
+    component "Qt6 Runtime\nWidgets / Core" as QtRuntime
+    component "第三方算法库\nLZ4 / libsodium" as ThirdParty
+    component "Windows 平台服务\n文件系统通知 / Shell / UAC" as WindowsPlatform
+}
+
+database "automation.json\n自动任务配置" as AutomationJson
+folder "本地文件系统\n源文件 / 恢复目录 / 备份存储" as LocalStorage
+
+User --> DesktopGui : 使用系统
+
+DesktopGui --> AutomationPage : 打开任务页面
+DesktopGui --> BackupManager : 手动备份与恢复
+DesktopGui --> AutomaticService : 日志、进度与状态
+DesktopGui --> DesktopSupport : 单实例检查
+AutomationPage --> AutomaticService : 管理自动任务
+
+AutomaticService --> BackupManager : 提交串行备份任务
+AutomaticService --> AutomationSupport : 调度、监听与持久化
+BackupManager --> BackupEngine : 工作线程执行
+
+BackupEngine --> ScanManifest : 扫描、清单与校验
+BackupEngine --> ArchivePipeline : 打包、压缩与加密
+BackupEngine --> WindowsAdapter : 特殊文件与链接
+
+AegisApp ..> QtRuntime : GUI、线程、JSON、文件与哈希
+ArchivePipeline --> ThirdParty : 压缩与认证加密
+AutomationSupport --> WindowsPlatform : 目录变化通知
+WindowsAdapter --> WindowsPlatform : 链接操作与权限提升
+
+AutomationSupport --> AutomationJson : 原子读写
+BackupEngine --> LocalStorage : 读取源并写入备份或恢复结果
+AutomationSupport --> LocalStorage : 清理超额历史版本
+
+legend bottom
+  backup_core、LZ4 与 libsodium 在构建时静态链接进 code.exe；
+  Qt6 运行库由 windeployqt 随程序部署。
+endlegend
+
+@enduml

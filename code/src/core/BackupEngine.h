@@ -123,6 +123,7 @@ namespace backup
          * @param targetPath 目标文件路径
          * @param lastModified 文件最后修改时间
          * @param overwriteExisting 是否覆盖已存在的文件
+         * @param expectedSha256 非空时在提交目标文件前校验复制内容
          * @param errorMessage 错误信息输出
          * @param progressCallback 进度回调（可选）
          * @return true 复制成功
@@ -132,6 +133,7 @@ namespace backup
                                   const QString &targetPath,
                                   const QDateTime &lastModified,
                                   bool overwriteExisting,
+                                  const QString &expectedSha256,
                                   QString *errorMessage,
                                   const ByteProgressCallback &progressCallback = {}) const;
 

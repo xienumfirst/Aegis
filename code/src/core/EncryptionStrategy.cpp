@@ -2,7 +2,7 @@
  * @file EncryptionStrategy.cpp
  * @brief 加密算法策略的实现
  *
- * 实现了XChaCha20-Poly1305 IETF加密算法，这是一种现代的认证加密（AEAD）模式。
+ * 实现了XChaCha20-Poly1305-IETF、AES-256-GCM和AEGIS-256认证加密（AEAD）算法。
  * 特性：
  * - 基于libsodium库实现
  * - 使用密码派生密钥（Argon2id KDF）
@@ -70,6 +70,23 @@ namespace backup
                 return false;
             }
             return true;
+        }
+
+        bool aes256GcmAvailable()
+        {
+            return ensureSodiumInitialized(nullptr)
+                   && crypto_aead_aes256gcm_is_available() != 0;
+        }
+
+        bool aegis256HardwareAvailable()
+        {
+            if (!ensureSodiumInitialized(nullptr))
+            {
+                return false;
+            }
+            return sodium_runtime_has_armcrypto() != 0
+                   || (sodium_runtime_has_aesni() != 0
+                       && sodium_runtime_has_avx() != 0);
         }
 
         void appendUint64(QByteArray *data, quint64 value)
@@ -427,6 +444,12 @@ namespace backup
             case static_cast<quint8>(EncryptionAlgorithm::XChaCha20Poly1305Ietf):
                 *ok = true;
                 return EncryptionAlgorithm::XChaCha20Poly1305Ietf;
+            case static_cast<quint8>(EncryptionAlgorithm::Aes256Gcm):
+                *ok = true;
+                return EncryptionAlgorithm::Aes256Gcm;
+            case static_cast<quint8>(EncryptionAlgorithm::Aegis256):
+                *ok = true;
+                return EncryptionAlgorithm::Aegis256;
             default:
                 *ok = false;
                 return EncryptionAlgorithm::XChaCha20Poly1305Ietf;
@@ -479,7 +502,7 @@ namespace backup
 
                 cipherText->resize(plainText.size() + macBytes());
                 unsigned long long cipherTextSize = 0;
-                crypto_aead_xchacha20poly1305_ietf_encrypt(
+                const int result = crypto_aead_xchacha20poly1305_ietf_encrypt(
                     reinterpret_cast<unsigned char *>(cipherText->data()),
                     &cipherTextSize,
                     reinterpret_cast<const unsigned char *>(plainText.constData()),
@@ -489,6 +512,15 @@ namespace backup
                     nullptr,
                     reinterpret_cast<const unsigned char *>(nonce.constData()),
                     reinterpret_cast<const unsigned char *>(key.constData()));
+                if (result != 0)
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("XChaCha20-Poly1305-IETF 加密失败。");
+                    }
+                    cipherText->clear();
+                    return false;
+                }
                 cipherText->resize(static_cast<qsizetype>(cipherTextSize));
                 return true;
             }
@@ -535,11 +567,282 @@ namespace backup
             }
         };
 
+        class Aes256GcmStrategy final : public EncryptionStrategy
+        {
+        public:
+            EncryptionAlgorithm algorithm() const override
+            {
+                return EncryptionAlgorithm::Aes256Gcm;
+            }
+
+            QString displayName() const override
+            {
+                return QStringLiteral("AES-256-GCM");
+            }
+
+            qsizetype keyBytes() const override
+            {
+                return crypto_aead_aes256gcm_KEYBYTES;
+            }
+
+            qsizetype nonceBytes() const override
+            {
+                return crypto_aead_aes256gcm_NPUBBYTES;
+            }
+
+            qsizetype macBytes() const override
+            {
+                return crypto_aead_aes256gcm_ABYTES;
+            }
+
+            bool encrypt(const QByteArray &plainText,
+                         const QByteArray &associatedData,
+                         const QByteArray &key,
+                         const QByteArray &nonce,
+                         QByteArray *cipherText,
+                         QString *errorMessage) const override
+            {
+                if (key.size() != keyBytes() || nonce.size() != nonceBytes())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("AES-256-GCM 密钥或 nonce 大小异常。");
+                    }
+                    return false;
+                }
+
+                if (!aes256GcmAvailable())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("当前 CPU 不支持 libsodium AES-256-GCM。");
+                    }
+                    return false;
+                }
+
+                cipherText->resize(plainText.size() + macBytes());
+                unsigned long long cipherTextSize = 0;
+                const int result = crypto_aead_aes256gcm_encrypt(
+                    reinterpret_cast<unsigned char *>(cipherText->data()),
+                    &cipherTextSize,
+                    reinterpret_cast<const unsigned char *>(plainText.constData()),
+                    static_cast<unsigned long long>(plainText.size()),
+                    reinterpret_cast<const unsigned char *>(associatedData.constData()),
+                    static_cast<unsigned long long>(associatedData.size()),
+                    nullptr,
+                    reinterpret_cast<const unsigned char *>(nonce.constData()),
+                    reinterpret_cast<const unsigned char *>(key.constData()));
+                if (result != 0)
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("AES-256-GCM 加密失败。");
+                    }
+                    cipherText->clear();
+                    return false;
+                }
+                cipherText->resize(static_cast<qsizetype>(cipherTextSize));
+                return true;
+            }
+
+            bool decrypt(const QByteArray &cipherText,
+                         const QByteArray &associatedData,
+                         const QByteArray &key,
+                         const QByteArray &nonce,
+                         QByteArray *plainText,
+                         QString *errorMessage) const override
+            {
+                if (key.size() != keyBytes()
+                    || nonce.size() != nonceBytes()
+                    || cipherText.size() < macBytes())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("AES-256-GCM 加密包块大小异常。");
+                    }
+                    return false;
+                }
+
+                if (!aes256GcmAvailable())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("当前 CPU 不支持 libsodium AES-256-GCM。");
+                    }
+                    return false;
+                }
+
+                plainText->resize(cipherText.size() - macBytes());
+                unsigned long long plainTextSize = 0;
+                const int result = crypto_aead_aes256gcm_decrypt(
+                    reinterpret_cast<unsigned char *>(plainText->data()),
+                    &plainTextSize,
+                    nullptr,
+                    reinterpret_cast<const unsigned char *>(cipherText.constData()),
+                    static_cast<unsigned long long>(cipherText.size()),
+                    reinterpret_cast<const unsigned char *>(associatedData.constData()),
+                    static_cast<unsigned long long>(associatedData.size()),
+                    reinterpret_cast<const unsigned char *>(nonce.constData()),
+                    reinterpret_cast<const unsigned char *>(key.constData()));
+                if (result != 0)
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("密码错误或 AES-256-GCM 加密备份包已损坏。");
+                    }
+                    plainText->clear();
+                    return false;
+                }
+                plainText->resize(static_cast<qsizetype>(plainTextSize));
+                return true;
+            }
+        };
+
+        class Aegis256Strategy final : public EncryptionStrategy
+        {
+        public:
+            EncryptionAlgorithm algorithm() const override
+            {
+                return EncryptionAlgorithm::Aegis256;
+            }
+
+            QString displayName() const override
+            {
+                return QStringLiteral("AEGIS-256");
+            }
+
+            qsizetype keyBytes() const override
+            {
+                return crypto_aead_aegis256_KEYBYTES;
+            }
+
+            qsizetype nonceBytes() const override
+            {
+                return crypto_aead_aegis256_NPUBBYTES;
+            }
+
+            qsizetype macBytes() const override
+            {
+                return crypto_aead_aegis256_ABYTES;
+            }
+
+            bool encrypt(const QByteArray &plainText,
+                         const QByteArray &associatedData,
+                         const QByteArray &key,
+                         const QByteArray &nonce,
+                         QByteArray *cipherText,
+                         QString *errorMessage) const override
+            {
+                if (key.size() != keyBytes() || nonce.size() != nonceBytes())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("AEGIS-256 密钥或 nonce 大小异常。");
+                    }
+                    return false;
+                }
+                if (!aegis256HardwareAvailable())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("当前 CPU 不支持安全高效的 AEGIS-256 硬件实现。");
+                    }
+                    return false;
+                }
+
+                cipherText->resize(plainText.size() + macBytes());
+                unsigned long long cipherTextSize = 0;
+                const int result = crypto_aead_aegis256_encrypt(
+                    reinterpret_cast<unsigned char *>(cipherText->data()),
+                    &cipherTextSize,
+                    reinterpret_cast<const unsigned char *>(plainText.constData()),
+                    static_cast<unsigned long long>(plainText.size()),
+                    reinterpret_cast<const unsigned char *>(associatedData.constData()),
+                    static_cast<unsigned long long>(associatedData.size()),
+                    nullptr,
+                    reinterpret_cast<const unsigned char *>(nonce.constData()),
+                    reinterpret_cast<const unsigned char *>(key.constData()));
+                if (result != 0)
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("AEGIS-256 加密失败。");
+                    }
+                    cipherText->clear();
+                    return false;
+                }
+                cipherText->resize(static_cast<qsizetype>(cipherTextSize));
+                return true;
+            }
+
+            bool decrypt(const QByteArray &cipherText,
+                         const QByteArray &associatedData,
+                         const QByteArray &key,
+                         const QByteArray &nonce,
+                         QByteArray *plainText,
+                         QString *errorMessage) const override
+            {
+                if (key.size() != keyBytes()
+                    || nonce.size() != nonceBytes()
+                    || cipherText.size() < macBytes())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("AEGIS-256 加密包块大小异常。");
+                    }
+                    return false;
+                }
+                if (!aegis256HardwareAvailable())
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("当前 CPU 不支持安全高效的 AEGIS-256 硬件实现。");
+                    }
+                    return false;
+                }
+
+                plainText->resize(cipherText.size() - macBytes());
+                unsigned long long plainTextSize = 0;
+                const int result = crypto_aead_aegis256_decrypt(
+                    reinterpret_cast<unsigned char *>(plainText->data()),
+                    &plainTextSize,
+                    nullptr,
+                    reinterpret_cast<const unsigned char *>(cipherText.constData()),
+                    static_cast<unsigned long long>(cipherText.size()),
+                    reinterpret_cast<const unsigned char *>(associatedData.constData()),
+                    static_cast<unsigned long long>(associatedData.size()),
+                    reinterpret_cast<const unsigned char *>(nonce.constData()),
+                    reinterpret_cast<const unsigned char *>(key.constData()));
+                if (result != 0)
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("密码错误或 AEGIS-256 加密备份包已损坏。");
+                    }
+                    plainText->clear();
+                    return false;
+                }
+                plainText->resize(static_cast<qsizetype>(plainTextSize));
+                return true;
+            }
+        };
+
     } // namespace
 
     QList<EncryptionAlgorithm> EncryptionStrategyFactory::supportedAlgorithms()
     {
-        return {EncryptionAlgorithm::XChaCha20Poly1305Ietf};
+        QList<EncryptionAlgorithm> algorithms = {
+            EncryptionAlgorithm::XChaCha20Poly1305Ietf
+        };
+        if (aes256GcmAvailable())
+        {
+            algorithms.append(EncryptionAlgorithm::Aes256Gcm);
+        }
+        if (aegis256HardwareAvailable())
+        {
+            algorithms.append(EncryptionAlgorithm::Aegis256);
+        }
+        return algorithms;
     }
 
     QString EncryptionStrategyFactory::displayName(EncryptionAlgorithm algorithm)
@@ -548,6 +851,10 @@ namespace backup
         {
         case EncryptionAlgorithm::XChaCha20Poly1305Ietf:
             return QStringLiteral("XChaCha20-Poly1305-IETF");
+        case EncryptionAlgorithm::Aes256Gcm:
+            return QStringLiteral("AES-256-GCM");
+        case EncryptionAlgorithm::Aegis256:
+            return QStringLiteral("AEGIS-256");
         }
         return QStringLiteral("Unknown");
     }
@@ -555,10 +862,34 @@ namespace backup
     std::unique_ptr<EncryptionStrategy> EncryptionStrategyFactory::create(EncryptionAlgorithm algorithm,
                                                                           QString *errorMessage)
     {
+        if (!ensureSodiumInitialized(errorMessage))
+        {
+            return nullptr;
+        }
         switch (algorithm)
         {
         case EncryptionAlgorithm::XChaCha20Poly1305Ietf:
             return std::make_unique<XChaCha20Poly1305IetfStrategy>();
+        case EncryptionAlgorithm::Aes256Gcm:
+            if (!aes256GcmAvailable())
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = QStringLiteral("当前平台没有可用的 AES-256-GCM 加密后端。");
+                }
+                return nullptr;
+            }
+            return std::make_unique<Aes256GcmStrategy>();
+        case EncryptionAlgorithm::Aegis256:
+            if (!aegis256HardwareAvailable())
+            {
+                if (errorMessage != nullptr)
+                {
+                    *errorMessage = QStringLiteral("当前平台没有可用的 AEGIS-256 硬件加密后端。");
+                }
+                return nullptr;
+            }
+            return std::make_unique<Aegis256Strategy>();
         }
 
         if (errorMessage != nullptr)

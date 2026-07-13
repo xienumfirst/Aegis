@@ -17,13 +17,7 @@ set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test)
 
-set(LIBSODIUM_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libsodium")
-add_library(libsodium SHARED IMPORTED)
-set_target_properties(libsodium PROPERTIES
-    IMPORTED_IMPLIB "${LIBSODIUM_ROOT}/lib/libsodium.dll.a"
-    IMPORTED_LOCATION "${LIBSODIUM_ROOT}/bin/libsodium-26.dll"
-    INTERFACE_INCLUDE_DIRECTORIES "${LIBSODIUM_ROOT}/include"
-)
+add_subdirectory(third_party/libsodium_stable)
 
 add_library(lz4 STATIC
     third_party/lz4/lz4.c
@@ -122,16 +116,6 @@ qt_add_executable(code
 target_link_libraries(code PRIVATE Qt6::Widgets backup_core)
 
 if(WIN32)
-    add_custom_command(TARGET code POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "$<TARGET_FILE:libsodium>"
-                "$<TARGET_FILE_DIR:code>"
-        COMMENT "Copying libsodium runtime for code.exe"
-        VERBATIM
-    )
-endif()
-
-if(WIN32)
     set_target_properties(code PROPERTIES WIN32_EXECUTABLE TRUE)
 
     get_target_property(QT_QMAKE_EXECUTABLE Qt6::qmake IMPORTED_LOCATION)
@@ -161,15 +145,6 @@ function(add_backup_test target_name source_file)
     )
 
     target_link_libraries(${target_name} PRIVATE Qt6::Test backup_core)
-    if(WIN32)
-        add_custom_command(TARGET ${target_name} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "$<TARGET_FILE:libsodium>"
-                    "$<TARGET_FILE_DIR:${target_name}>"
-            COMMENT "Copying libsodium runtime for ${target_name}"
-            VERBATIM
-        )
-    endif()
     add_test(NAME ${target_name} COMMAND ${target_name})
     set(updated_test_targets ${BACKUP_TEST_TARGETS})
     list(APPEND updated_test_targets ${target_name})
@@ -184,6 +159,8 @@ add_backup_test(backup_restore_behavior_tests tests/BackupRestoreBehaviorTest.cp
 add_backup_test(compression_strategy_tests tests/CompressionStrategyTest.cpp)
 add_backup_test(compression_archive_tests tests/CompressionArchiveTest.cpp)
 add_backup_test(encryption_strategy_tests tests/EncryptionStrategyTest.cpp)
+add_backup_test(libsodium_capability_tests tests/LibsodiumCapabilityTest.cpp)
+target_link_libraries(libsodium_capability_tests PRIVATE libsodium)
 add_backup_test(automation_config_store_tests tests/AutomationConfigStoreTest.cpp)
 add_backup_test(backup_retention_manager_tests tests/BackupRetentionManagerTest.cpp)
 add_backup_test(backup_manager_tests tests/BackupManagerTest.cpp)
@@ -195,9 +172,7 @@ get_filename_component(CXX_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 foreach(test_target IN LISTS BACKUP_TEST_TARGETS)
     set_tests_properties(${test_target} PROPERTIES
         ENVIRONMENT_MODIFICATION
-            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
-            "PATH=path_list_prepend:${CXX_RUNTIME_DIR}"
-            "PATH=path_list_prepend:$<TARGET_FILE_DIR:libsodium>"
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:${CXX_RUNTIME_DIR}"
     )
 endforeach()
 

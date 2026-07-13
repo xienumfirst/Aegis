@@ -246,6 +246,20 @@ AutomationPage::AutomationPage(backup::AutomaticBackupService *service, QWidget 
     refreshTaskLists();
 }
 
+void AutomationPage::showScheduledTab()
+{
+    if (tabWidget_ != nullptr) {
+        tabWidget_->setCurrentIndex(0);
+    }
+}
+
+void AutomationPage::showRealtimeTab()
+{
+    if (tabWidget_ != nullptr) {
+        tabWidget_->setCurrentIndex(1);
+    }
+}
+
 void AutomationPage::updateTaskMetadata(const QString &taskId)
 {
     if (service_ == nullptr) {

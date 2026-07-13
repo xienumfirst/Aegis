@@ -1,0 +1,134 @@
+@startuml
+
+title Aegis 加密策略与加密档案类图
+
+!include class-style.puml
+
+left to right direction
+
+package "加密档案接口" as EncryptionArchiveApi {
+
+class EncryptionArchive <<utility>> {
+  {static} +kExtension: char* = "qbakze"
+  {static} +isEncryptedPath(path: QString): bool
+  {static} +encryptFile(sourcePath: QString, targetPath: QString, password: QByteArray, algorithm: EncryptionAlgorithm, error: QString*, progress: ProgressCallback): bool
+  {static} +decryptFile(sourcePath: QString, targetPath: QString, password: QByteArray, error: QString*, progress: ProgressCallback): bool
+}
+
+}
+
+package "AEAD 策略模式" as EncryptionStrategies {
+
+abstract class EncryptionStrategy {
+  +~EncryptionStrategy()
+  {abstract} +algorithm(): EncryptionAlgorithm
+  {abstract} +displayName(): QString
+  {abstract} +keyBytes(): qsizetype
+  {abstract} +nonceBytes(): qsizetype
+  {abstract} +macBytes(): qsizetype
+  {abstract} +encrypt(plainText: QByteArray, associatedData: QByteArray, key: QByteArray, nonce: QByteArray, cipherText: QByteArray*, error: QString*): bool
+  {abstract} +decrypt(cipherText: QByteArray, associatedData: QByteArray, key: QByteArray, nonce: QByteArray, plainText: QByteArray*, error: QString*): bool
+}
+
+class EncryptionStrategyFactory <<factory>> {
+  {static} +supportedAlgorithms(): QList<EncryptionAlgorithm>
+  {static} +displayName(algorithm: EncryptionAlgorithm): QString
+  {static} +create(algorithm: EncryptionAlgorithm, error: QString*): unique_ptr<EncryptionStrategy>
+}
+
+class XChaCha20Poly1305IetfStrategy <<private implementation>> {
+  +algorithm(): EncryptionAlgorithm
+  +displayName(): QString
+  +keyBytes(): qsizetype
+  +nonceBytes(): qsizetype
+  +macBytes(): qsizetype
+  +encrypt(plain: QByteArray, aad: QByteArray, key: QByteArray, nonce: QByteArray, out: QByteArray*, error: QString*): bool
+  +decrypt(cipher: QByteArray, aad: QByteArray, key: QByteArray, nonce: QByteArray, out: QByteArray*, error: QString*): bool
+}
+
+class Aes256GcmStrategy <<private implementation>> {
+  +algorithm(): EncryptionAlgorithm
+  +displayName(): QString
+  +keyBytes(): qsizetype
+  +nonceBytes(): qsizetype
+  +macBytes(): qsizetype
+  +encrypt(plain: QByteArray, aad: QByteArray, key: QByteArray, nonce: QByteArray, out: QByteArray*, error: QString*): bool
+  +decrypt(cipher: QByteArray, aad: QByteArray, key: QByteArray, nonce: QByteArray, out: QByteArray*, error: QString*): bool
+}
+
+class Aegis256Strategy <<private implementation>> {
+  +algorithm(): EncryptionAlgorithm
+  +displayName(): QString
+  +keyBytes(): qsizetype
+  +nonceBytes(): qsizetype
+  +macBytes(): qsizetype
+  +encrypt(plain: QByteArray, aad: QByteArray, key: QByteArray, nonce: QByteArray, out: QByteArray*, error: QString*): bool
+  +decrypt(cipher: QByteArray, aad: QByteArray, key: QByteArray, nonce: QByteArray, out: QByteArray*, error: QString*): bool
+}
+
+}
+
+package "加密内部数据" as EncryptionInternals {
+
+class SecureByteArray <<private RAII>> {
+  +SecureByteArray()
+  +~SecureByteArray()
+  -SecureByteArray(other): deleted
+  -operator=(other): deleted
+  +bytes(): QByteArray&
+  +bytes() const: QByteArray const&
+  +resize(size: qsizetype): void
+  +data(): char*
+  +size(): qsizetype
+  +clear(): void
+  --
+  -bytes_: QByteArray
+}
+
+class EncryptedHeader <<private struct>> {
+  +version: quint32 = 0
+  +rawAlgorithm: quint8 = 0
+  +rawKdfAlgorithm: quint8 = 0
+  +opsLimit: quint64 = 0
+  +memLimit: quint64 = 0
+  +totalBytes: quint64 = 0
+  +chunkSize: quint32 = 0
+  +saltSize: quint16 = 0
+  +nonceSize: quint16 = 0
+  +salt: QByteArray
+  +nonce: QByteArray
+  +bytes: QByteArray
+}
+
+}
+
+enum EncryptionAlgorithm {
+  XChaCha20Poly1305Ietf
+  Aes256Gcm
+  Aegis256
+}
+
+class "libsodium 静态库" as Sodium <<external library>>
+
+XChaCha20Poly1305IetfStrategy --|> EncryptionStrategy
+Aes256GcmStrategy --|> EncryptionStrategy
+Aegis256Strategy --|> EncryptionStrategy
+
+EncryptionArchive ..> EncryptionStrategyFactory : 创建 AEAD 策略
+EncryptionStrategyFactory ..> EncryptionStrategy : 返回
+EncryptionStrategyFactory ..> EncryptionAlgorithm
+EncryptionArchive ..> EncryptionAlgorithm
+EncryptionArchive ..> SecureByteArray : 清理派生密钥
+EncryptionArchive ..> EncryptedHeader : 读取并认证文件头
+
+XChaCha20Poly1305IetfStrategy ..> Sodium
+Aes256GcmStrategy ..> Sodium
+Aegis256Strategy ..> Sodium
+SecureByteArray ..> Sodium : sodium_memzero
+
+note bottom
+  三个具体策略定义在 EncryptionStrategy.cpp 的匿名命名空间中；
+  EncryptionArchive 使用 Argon2id 派生密钥，并将文件头作为 AEAD 关联数据认证。
+end note
+
+@enduml

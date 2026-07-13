@@ -1,0 +1,160 @@
+@startuml
+
+title Aegis 共享数据模型类图
+
+!include class-style.puml
+
+top to bottom direction
+hide empty methods
+
+package "核心备份数据模型" as CoreModel {
+
+enum CompressionAlgorithm {
+  Rle = 1
+  Huffman = 2
+  Deflate = 3
+  Lz4 = 4
+}
+
+enum EncryptionAlgorithm {
+  XChaCha20Poly1305Ietf = 1
+  Aes256Gcm = 2
+  Aegis256 = 3
+}
+
+enum "BackupConfig::OutputMode" as OutputMode {
+  Directory
+  Package
+  CompressedPackage
+  EncryptedCompressedPackage
+}
+
+class FilterConfig <<struct>> {
+  +extensions: QStringList
+  +nameKeyword: QString
+  +minSizeBytes: qint64 = -1
+  +maxSizeBytes: qint64 = -1
+  --
+  +isEnabled(): bool
+}
+
+class BackupConfig <<struct>> {
+  +sourcePath: QString
+  +targetRootDir: QString
+  +outputMode: OutputMode = Directory
+  +compressionAlgorithm: CompressionAlgorithm = Deflate
+  +encryptionAlgorithm: EncryptionAlgorithm = XChaCha20Poly1305Ietf
+  +encryptionPassword: QByteArray
+  +filter: FilterConfig
+}
+
+class RestoreConfig <<struct>> {
+  +backupDir: QString
+  +restoreDir: QString
+  +overwriteExisting: bool = false
+  +encryptionPassword: QByteArray
+}
+
+class FileEntry <<struct>> {
+  +relativePath: QString
+  +size: qint64 = 0
+  +lastModified: QDateTime
+  +sha256: QString
+}
+
+class DirectoryEntry <<struct>> {
+  +relativePath: QString
+  +lastModified: QDateTime
+}
+
+class LinkEntry <<struct>> {
+  +relativePath: QString
+  +targetPath: QString
+  +internalTargetRelativePath: QString
+  +targetIsDirectory: bool = false
+  +lastModified: QDateTime
+}
+
+class HardLinkEntry <<struct>> {
+  +relativePath: QString
+  +sourceRelativePath: QString
+  +lastModified: QDateTime
+}
+
+class OperationResult <<struct>> {
+  +success: bool = false
+  +message: QString
+  +outputPath: QString
+  +processedFiles: int = 0
+  +processedDirectories: int = 0
+  +processedLinks: int = 0
+  +processedHardLinks: int = 0
+  +skippedFiles: int = 0
+  +processedBytes: qint64 = 0
+}
+
+}
+
+package "自动任务数据模型" as AutomationModel {
+
+enum ScheduleType {
+  Interval = 1
+  Daily = 2
+  Weekly = 3
+}
+
+enum AutomaticTaskState {
+  Disabled
+  WaitingForSource
+  WaitingForSchedule
+  Watching
+  Debouncing
+  Queued
+  Running
+  RetryWaiting
+  Cleaning
+  Succeeded
+  Failed
+}
+
+class ScheduledBackupTask <<struct>> {
+  +id: QString
+  +name: QString
+  +enabled: bool = true
+  +backupConfig: BackupConfig
+  +scheduleType: ScheduleType = Daily
+  +intervalMinutes: int = 60
+  +executionTime: QTime = 02:00
+  +weekdays: QList<int> = {1}
+  +maxVersions: int = 10
+  +lastRun: QDateTime
+  +nextRun: QDateTime
+  +lastStatus: QString
+}
+
+class RealtimeBackupTask <<struct>> {
+  +id: QString
+  +name: QString
+  +enabled: bool = true
+  +backupConfig: BackupConfig
+  +debounceSeconds: int = 3
+  +cooldownSeconds: int = 60
+  +maxVersions: int = 10
+  +lastRun: QDateTime
+  +lastStatus: QString
+  +retryPending: bool = false
+  +retryAttempt: int = 0
+  +nextRetry: QDateTime
+}
+
+}
+
+BackupConfig *-- FilterConfig
+BackupConfig --> OutputMode
+BackupConfig --> CompressionAlgorithm
+BackupConfig --> EncryptionAlgorithm
+ScheduledBackupTask *-- BackupConfig
+ScheduledBackupTask --> ScheduleType
+RealtimeBackupTask *-- BackupConfig
+
+@enduml

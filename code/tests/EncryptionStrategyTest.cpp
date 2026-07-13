@@ -23,8 +23,19 @@ constexpr qint64 kNonceSizeOffset = kSaltSizeOffset + 2;
 constexpr qint64 kSaltOffset = kNonceSizeOffset + 2;
 constexpr qint64 kSaltBytes = 16;
 constexpr qint64 kNonceOffset = kSaltOffset + kSaltBytes;
-constexpr qint64 kNonceBytes = 24;
-constexpr qint64 kFirstChunkSizeOffset = kNonceOffset + kNonceBytes;
+constexpr qint64 kXChaChaNonceBytes = 24;
+constexpr qint64 kFirstChunkSizeOffset = kNonceOffset + kXChaChaNonceBytes;
+
+void addSupportedAlgorithmRows()
+{
+    QTest::addColumn<int>("algorithm");
+    for (backup::EncryptionAlgorithm algorithm :
+         backup::EncryptionStrategyFactory::supportedAlgorithms()) {
+        const QByteArray rowName = backup::EncryptionStrategyFactory::displayName(algorithm)
+                                       .toLatin1();
+        QTest::newRow(rowName.constData()) << static_cast<int>(algorithm);
+    }
+}
 
 void writeLittleEndianValue(const QString &path, qint64 offset, quint64 value, int byteCount)
 {
@@ -60,7 +71,9 @@ void verifyDecryptFails(const QString &encryptedPath, const QString &outputPath)
 
 bool createEncryptedFixture(const QString &tempPath,
                             const QByteArray &content,
-                            QString *encryptedPath)
+                            QString *encryptedPath,
+                            backup::EncryptionAlgorithm algorithm =
+                                backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf)
 {
     const QString sourcePath = QDir(tempPath).filePath("fixture.qbakz");
     *encryptedPath = QDir(tempPath).filePath("fixture.qbakze");
@@ -70,7 +83,7 @@ bool createEncryptedFixture(const QString &tempPath,
     return backup::EncryptionArchive::encryptFile(sourcePath,
                                                   *encryptedPath,
                                                   QByteArray("passphrase"),
-                                                  backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf,
+                                                  algorithm,
                                                   &error);
 }
 
@@ -81,22 +94,85 @@ class EncryptionStrategyTest : public QObject
     Q_OBJECT
 
 private slots:
+    void factoryReportsAlgorithmMetadata();
+    void encryptedFileRoundTrips_data();
     void encryptedFileRoundTrips();
+    void emptyFileRoundTrips_data();
     void emptyFileRoundTrips();
+    void wrongPasswordFails_data();
     void wrongPasswordFails();
+    void tamperedCipherTextFails_data();
     void tamperedCipherTextFails();
+    void headerStoresAlgorithmMetadata_data();
+    void headerStoresAlgorithmMetadata();
     void damagedHeaderFieldsFail_data();
     void damagedHeaderFieldsFail();
+    void authenticatedHeaderTamperingFails_data();
     void authenticatedHeaderTamperingFails();
     void unsupportedKdfParametersFail_data();
     void unsupportedKdfParametersFail();
     void oversizedCipherSizeFails();
     void truncatedEncryptedFilesFail();
+    void sameInputAndPasswordProduceDifferentCipherText_data();
     void sameInputAndPasswordProduceDifferentCipherText();
 };
 
+void EncryptionStrategyTest::factoryReportsAlgorithmMetadata()
+{
+    const QList<backup::EncryptionAlgorithm> algorithms =
+        backup::EncryptionStrategyFactory::supportedAlgorithms();
+    QVERIFY(algorithms.contains(backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf));
+
+    for (backup::EncryptionAlgorithm algorithm : algorithms) {
+        QString error;
+        const std::unique_ptr<backup::EncryptionStrategy> strategy =
+            backup::EncryptionStrategyFactory::create(algorithm, &error);
+        QVERIFY2(strategy != nullptr, qPrintable(error));
+        QCOMPARE(strategy->algorithm(), algorithm);
+        QCOMPARE(strategy->displayName(),
+                 backup::EncryptionStrategyFactory::displayName(algorithm));
+        QCOMPARE(strategy->keyBytes(), qsizetype(32));
+        if (algorithm == backup::EncryptionAlgorithm::Aes256Gcm) {
+            QCOMPARE(strategy->macBytes(), qsizetype(16));
+            QCOMPARE(strategy->nonceBytes(), qsizetype(12));
+        } else if (algorithm == backup::EncryptionAlgorithm::Aegis256) {
+            QCOMPARE(strategy->macBytes(), qsizetype(32));
+            QCOMPARE(strategy->nonceBytes(), qsizetype(32));
+        } else {
+            QCOMPARE(strategy->macBytes(), qsizetype(16));
+            QCOMPARE(strategy->nonceBytes(), qsizetype(24));
+        }
+    }
+
+    QString aesError;
+    const std::unique_ptr<backup::EncryptionStrategy> aesStrategy =
+        backup::EncryptionStrategyFactory::create(backup::EncryptionAlgorithm::Aes256Gcm,
+                                                  &aesError);
+    QCOMPARE(aesStrategy != nullptr,
+             algorithms.contains(backup::EncryptionAlgorithm::Aes256Gcm));
+    if (aesStrategy == nullptr) {
+        QVERIFY(!aesError.isEmpty());
+    }
+
+    QString aegisError;
+    const std::unique_ptr<backup::EncryptionStrategy> aegisStrategy =
+        backup::EncryptionStrategyFactory::create(backup::EncryptionAlgorithm::Aegis256,
+                                                  &aegisError);
+    QCOMPARE(aegisStrategy != nullptr,
+             algorithms.contains(backup::EncryptionAlgorithm::Aegis256));
+    if (aegisStrategy == nullptr) {
+        QVERIFY(!aegisError.isEmpty());
+    }
+}
+
+void EncryptionStrategyTest::encryptedFileRoundTrips_data()
+{
+    addSupportedAlgorithmRows();
+}
+
 void EncryptionStrategyTest::encryptedFileRoundTrips()
 {
+    QFETCH(int, algorithm);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
@@ -113,7 +189,7 @@ void EncryptionStrategyTest::encryptedFileRoundTrips()
     QVERIFY2(backup::EncryptionArchive::encryptFile(sourcePath,
                                                     encryptedPath,
                                                     QByteArray("passphrase"),
-                                                    backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf,
+                                                    static_cast<backup::EncryptionAlgorithm>(algorithm),
                                                     &error),
              qPrintable(error));
     QVERIFY2(backup::EncryptionArchive::decryptFile(encryptedPath,
@@ -124,8 +200,14 @@ void EncryptionStrategyTest::encryptedFileRoundTrips()
     QCOMPARE(readFile(decryptedPath), content);
 }
 
+void EncryptionStrategyTest::emptyFileRoundTrips_data()
+{
+    addSupportedAlgorithmRows();
+}
+
 void EncryptionStrategyTest::emptyFileRoundTrips()
 {
+    QFETCH(int, algorithm);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
@@ -138,7 +220,7 @@ void EncryptionStrategyTest::emptyFileRoundTrips()
     QVERIFY2(backup::EncryptionArchive::encryptFile(sourcePath,
                                                     encryptedPath,
                                                     QByteArray("passphrase"),
-                                                    backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf,
+                                                    static_cast<backup::EncryptionAlgorithm>(algorithm),
                                                     &error),
              qPrintable(error));
     QVERIFY2(backup::EncryptionArchive::decryptFile(encryptedPath,
@@ -149,8 +231,14 @@ void EncryptionStrategyTest::emptyFileRoundTrips()
     QCOMPARE(readFile(decryptedPath), QByteArray());
 }
 
+void EncryptionStrategyTest::wrongPasswordFails_data()
+{
+    addSupportedAlgorithmRows();
+}
+
 void EncryptionStrategyTest::wrongPasswordFails()
 {
+    QFETCH(int, algorithm);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
@@ -163,7 +251,7 @@ void EncryptionStrategyTest::wrongPasswordFails()
     QVERIFY2(backup::EncryptionArchive::encryptFile(sourcePath,
                                                     encryptedPath,
                                                     QByteArray("right-password"),
-                                                    backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf,
+                                                    static_cast<backup::EncryptionAlgorithm>(algorithm),
                                                     &error),
              qPrintable(error));
     QVERIFY(!backup::EncryptionArchive::decryptFile(encryptedPath,
@@ -173,8 +261,14 @@ void EncryptionStrategyTest::wrongPasswordFails()
     QVERIFY(!QFileInfo::exists(decryptedPath));
 }
 
+void EncryptionStrategyTest::tamperedCipherTextFails_data()
+{
+    addSupportedAlgorithmRows();
+}
+
 void EncryptionStrategyTest::tamperedCipherTextFails()
 {
+    QFETCH(int, algorithm);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
@@ -187,7 +281,7 @@ void EncryptionStrategyTest::tamperedCipherTextFails()
     QVERIFY2(backup::EncryptionArchive::encryptFile(sourcePath,
                                                     encryptedPath,
                                                     QByteArray("passphrase"),
-                                                    backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf,
+                                                    static_cast<backup::EncryptionAlgorithm>(algorithm),
                                                     &error),
              qPrintable(error));
 
@@ -207,6 +301,47 @@ void EncryptionStrategyTest::tamperedCipherTextFails()
                                                    QByteArray("passphrase"),
                                                    &error));
     QVERIFY(!QFileInfo::exists(decryptedPath));
+}
+
+void EncryptionStrategyTest::headerStoresAlgorithmMetadata_data()
+{
+    addSupportedAlgorithmRows();
+}
+
+void EncryptionStrategyTest::headerStoresAlgorithmMetadata()
+{
+    QFETCH(int, algorithm);
+    const auto encryptionAlgorithm = static_cast<backup::EncryptionAlgorithm>(algorithm);
+
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    QString encryptedPath;
+    QVERIFY(createEncryptedFixture(tempDir.path(),
+                                   QByteArray(1024, 'm'),
+                                   &encryptedPath,
+                                   encryptionAlgorithm));
+
+    QFile encryptedFile(encryptedPath);
+    QVERIFY2(encryptedFile.open(QIODevice::ReadOnly),
+             qPrintable(encryptedFile.errorString()));
+    QVERIFY(encryptedFile.seek(kAlgorithmOffset));
+    const QByteArray algorithmByte = encryptedFile.read(1);
+    QCOMPARE(algorithmByte.size(), 1);
+    QCOMPARE(static_cast<quint8>(algorithmByte.at(0)),
+             static_cast<quint8>(encryptionAlgorithm));
+
+    QVERIFY(encryptedFile.seek(kNonceSizeOffset));
+    const QByteArray nonceSizeBytes = encryptedFile.read(2);
+    QCOMPARE(nonceSizeBytes.size(), 2);
+    const quint16 nonceSize = static_cast<quint8>(nonceSizeBytes.at(0))
+                              | (static_cast<quint16>(
+                                     static_cast<quint8>(nonceSizeBytes.at(1)))
+                                 << 8);
+    QString error;
+    const std::unique_ptr<backup::EncryptionStrategy> strategy =
+        backup::EncryptionStrategyFactory::create(encryptionAlgorithm, &error);
+    QVERIFY2(strategy != nullptr, qPrintable(error));
+    QCOMPARE(nonceSize, static_cast<quint16>(strategy->nonceBytes()));
 }
 
 void EncryptionStrategyTest::damagedHeaderFieldsFail_data()
@@ -239,13 +374,23 @@ void EncryptionStrategyTest::damagedHeaderFieldsFail()
     verifyDecryptFails(damagedPath, QDir(tempDir.path()).filePath("damaged-output.qbakz"));
 }
 
+void EncryptionStrategyTest::authenticatedHeaderTamperingFails_data()
+{
+    addSupportedAlgorithmRows();
+}
+
 void EncryptionStrategyTest::authenticatedHeaderTamperingFails()
 {
+    QFETCH(int, algorithm);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
     QString encryptedPath;
-    QVERIFY(createEncryptedFixture(tempDir.path(), QByteArray(2048, 'a'), &encryptedPath));
+    QVERIFY(createEncryptedFixture(
+        tempDir.path(),
+        QByteArray(2048, 'a'),
+        &encryptedPath,
+        static_cast<backup::EncryptionAlgorithm>(algorithm)));
     const QString damagedPath = QDir(tempDir.path()).filePath("authenticated-header-damaged.qbakze");
     QVERIFY(QFile::copy(encryptedPath, damagedPath));
     writeLittleEndianValue(damagedPath, kTotalBytesOffset, quint64(2049), 8);
@@ -320,8 +465,14 @@ void EncryptionStrategyTest::truncatedEncryptedFilesFail()
     }
 }
 
+void EncryptionStrategyTest::sameInputAndPasswordProduceDifferentCipherText_data()
+{
+    addSupportedAlgorithmRows();
+}
+
 void EncryptionStrategyTest::sameInputAndPasswordProduceDifferentCipherText()
 {
+    QFETCH(int, algorithm);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
@@ -334,13 +485,13 @@ void EncryptionStrategyTest::sameInputAndPasswordProduceDifferentCipherText()
     QVERIFY2(backup::EncryptionArchive::encryptFile(sourcePath,
                                                     firstEncryptedPath,
                                                     QByteArray("same-password"),
-                                                    backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf,
+                                                    static_cast<backup::EncryptionAlgorithm>(algorithm),
                                                     &error),
              qPrintable(error));
     QVERIFY2(backup::EncryptionArchive::encryptFile(sourcePath,
                                                     secondEncryptedPath,
                                                     QByteArray("same-password"),
-                                                    backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf,
+                                                    static_cast<backup::EncryptionAlgorithm>(algorithm),
                                                     &error),
              qPrintable(error));
     QVERIFY(readFile(firstEncryptedPath) != readFile(secondEncryptedPath));

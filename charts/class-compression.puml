@@ -1,0 +1,129 @@
+@startuml
+
+title Aegis 打包与压缩策略类图
+
+!include class-style.puml
+
+left to right direction
+
+package "档案接口" as ArchiveApi {
+
+class BackupArchive <<utility>> {
+  {static} +kExtension: char* = "qbak"
+  {static} +isArchivePath(path: QString): bool
+  {static} +createFromDirectory(sourceDir: QString, archivePath: QString, error: QString*, progress: ProgressCallback): bool
+  {static} +extractToDirectory(archivePath: QString, targetDir: QString, error: QString*, progress: ProgressCallback): bool
+}
+
+class CompressionArchive <<utility>> {
+  {static} +kExtension: char* = "qbakz"
+  {static} +kDefaultBlockSize: quint32 = 4 MiB
+  {static} +isCompressedPath(path: QString): bool
+  {static} +compressFile(sourcePath: QString, targetPath: QString, algorithm: CompressionAlgorithm, error: QString*, progress: ProgressCallback): bool
+  {static} +decompressFile(sourcePath: QString, targetPath: QString, error: QString*, progress: ProgressCallback): bool
+}
+
+}
+
+package "压缩策略模式" as StrategyPackage {
+
+abstract class CompressionStrategy {
+  +~CompressionStrategy()
+  {abstract} +algorithm(): CompressionAlgorithm
+  {abstract} +displayName(): QString
+  {abstract} +compress(input: QByteArray, error: QString*): QByteArray
+  {abstract} +decompress(input: QByteArray, error: QString*): QByteArray
+  +decompress(input: QByteArray, originalSize: qsizetype, error: QString*): QByteArray
+}
+
+class CompressionStrategyFactory <<factory>> {
+  {static} +supportedAlgorithms(): QList<CompressionAlgorithm>
+  {static} +displayName(algorithm: CompressionAlgorithm): QString
+  {static} +create(algorithm: CompressionAlgorithm, error: QString*): unique_ptr<CompressionStrategy>
+}
+
+class RleCompressionStrategy <<private implementation>> {
+  +algorithm(): CompressionAlgorithm
+  +displayName(): QString
+  +compress(input: QByteArray, error: QString*): QByteArray
+  +decompress(input: QByteArray, error: QString*): QByteArray
+}
+
+class HuffmanCompressionStrategy <<private implementation>> {
+  +algorithm(): CompressionAlgorithm
+  +displayName(): QString
+  +compress(input: QByteArray, error: QString*): QByteArray
+  +decompress(input: QByteArray, error: QString*): QByteArray
+}
+
+class DeflateCompressionStrategy <<private implementation>> {
+  +algorithm(): CompressionAlgorithm
+  +displayName(): QString
+  +compress(input: QByteArray, error: QString*): QByteArray
+  +decompress(input: QByteArray, error: QString*): QByteArray
+}
+
+class Lz4CompressionStrategy <<private implementation>> {
+  +algorithm(): CompressionAlgorithm
+  +displayName(): QString
+  +compress(input: QByteArray, error: QString*): QByteArray
+  +decompress(input: QByteArray, error: QString*): QByteArray
+  +decompress(input: QByteArray, originalSize: qsizetype, error: QString*): QByteArray
+}
+
+}
+
+package "Huffman 内部结构" as HuffmanInternals {
+
+class HuffmanNode <<private struct>> {
+  +frequency: quint64 = 0
+  +symbol: int = -1
+  +left: int = -1
+  +right: int = -1
+  +lowestSymbol: int = 0
+}
+
+class HuffmanQueueItem <<private struct>> {
+  +frequency: quint64 = 0
+  +nodeIndex: int = -1
+  +lowestSymbol: int = 0
+}
+
+class HuffmanQueueCompare <<private struct>> {
+  +operator()(left: HuffmanQueueItem, right: HuffmanQueueItem): bool
+}
+
+}
+
+enum CompressionAlgorithm {
+  Rle
+  Huffman
+  Deflate
+  Lz4
+}
+
+class "LZ4 静态库" as Lz4Library <<external library>>
+
+RleCompressionStrategy --|> CompressionStrategy
+HuffmanCompressionStrategy --|> CompressionStrategy
+DeflateCompressionStrategy --|> CompressionStrategy
+Lz4CompressionStrategy --|> CompressionStrategy
+
+CompressionArchive ..> CompressionStrategyFactory : 创建策略
+CompressionStrategyFactory ..> CompressionStrategy : 返回
+CompressionStrategyFactory ..> CompressionAlgorithm
+CompressionArchive ..> CompressionAlgorithm
+Lz4CompressionStrategy ..> Lz4Library
+
+HuffmanCompressionStrategy ..> HuffmanNode
+HuffmanCompressionStrategy ..> HuffmanQueueItem
+HuffmanQueueCompare ..> HuffmanQueueItem
+
+BackupArchive ..> CompressionArchive : qbak 作为 qbakz 输入
+
+note bottom
+  四个具体策略定义在 CompressionStrategy.cpp 的匿名命名空间中，
+  由 CompressionStrategyFactory 按枚举创建。
+end note
+
+@enduml

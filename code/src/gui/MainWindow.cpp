@@ -1179,13 +1179,41 @@ void MainWindow::setupSystemTray()
     auto *trayMenu = new QMenu(this);
     QAction *openAction = trayMenu->addAction(QStringLiteral("打开 Aegis"));
     trayMenu->addSeparator();
+    QAction *backupAction = trayMenu->addAction(QStringLiteral("文件备份"));
+    QAction *restoreAction = trayMenu->addAction(QStringLiteral("备份恢复"));
+    QAction *scheduledAction = trayMenu->addAction(QStringLiteral("定时备份"));
+    QAction *realtimeAction = trayMenu->addAction(QStringLiteral("实时备份"));
+    trayMenu->addSeparator();
     QAction *exitAction = trayMenu->addAction(QStringLiteral("退出"));
     trayIcon_->setContextMenu(trayMenu);
 
-    connect(openAction, &QAction::triggered, this, [this]() {
+    const auto showMainWindow = [this]() {
         showNormal();
         raise();
         activateWindow();
+    };
+    connect(openAction, &QAction::triggered, this, showMainWindow);
+    connect(backupAction, &QAction::triggered, this, [this, showMainWindow]() {
+        switchPage(0);
+        showMainWindow();
+    });
+    connect(restoreAction, &QAction::triggered, this, [this, showMainWindow]() {
+        switchPage(1);
+        showMainWindow();
+    });
+    connect(scheduledAction, &QAction::triggered, this, [this, showMainWindow]() {
+        switchPage(3);
+        if (automationPage_ != nullptr) {
+            automationPage_->showScheduledTab();
+        }
+        showMainWindow();
+    });
+    connect(realtimeAction, &QAction::triggered, this, [this, showMainWindow]() {
+        switchPage(3);
+        if (automationPage_ != nullptr) {
+            automationPage_->showRealtimeTab();
+        }
+        showMainWindow();
     });
     connect(exitAction, &QAction::triggered, this, [this]() {
         allowClose_ = true;
@@ -1193,12 +1221,10 @@ void MainWindow::setupSystemTray()
         QApplication::quit();
     });
     connect(trayIcon_, &QSystemTrayIcon::activated,
-            this, [this](QSystemTrayIcon::ActivationReason reason) {
+            this, [showMainWindow](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::Trigger
                     || reason == QSystemTrayIcon::DoubleClick) {
-                    showNormal();
-                    raise();
-                    activateWindow();
+                    showMainWindow();
                 }
             });
     trayIcon_->show();

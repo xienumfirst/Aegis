@@ -1,0 +1,128 @@
+@startuml
+
+title Aegis 自动备份服务类图
+
+!include class-style.puml
+
+left to right direction
+
+class QObject <<Qt>>
+class QTimer <<Qt>>
+
+package "backup::service" as AutomationServicePackage {
+
+enum "AutomaticBackupService::JobKind" as JobKind {
+  Scheduled
+  Realtime
+}
+
+class "AutomaticBackupService::PendingJob" as PendingJob <<private struct>> {
+  +kind: JobKind = Scheduled
+  +taskId: QString
+  +taskName: QString
+  +deduplicationKey: QString
+  +requestId: QString
+  +config: BackupConfig
+  +maxVersions: int = 10
+}
+
+class "AutomaticBackupService::RealtimeWatchState" as RealtimeWatchState <<private struct>> {
+  +monitor: DirectoryChangeMonitor* = nullptr
+  +debounceTimer: QTimer* = nullptr
+  +lastQueued: QDateTime
+  +dirty: bool = false
+}
+
+class AutomaticBackupService {
+  +AutomaticBackupService(backupManager: BackupManager*, configFilePath: QString = {}, parent: QObject* = nullptr)
+  +~AutomaticBackupService()
+  +start(): void
+  +stop(): void
+  +isStarted(): bool
+  +scheduledTasks(): QList<ScheduledBackupTask>
+  +realtimeTasks(): QList<RealtimeBackupTask>
+  +taskStatus(taskId: QString): QString
+  +taskState(taskId: QString): AutomaticTaskState
+  +saveScheduledTask(task: ScheduledBackupTask, error: QString*): QString
+  +saveRealtimeTask(task: RealtimeBackupTask, error: QString*): QString
+  +removeScheduledTask(taskId: QString, error: QString*): bool
+  +removeRealtimeTask(taskId: QString, error: QString*): bool
+  +runScheduledNow(taskId: QString, error: QString*): bool
+  +runRealtimeNow(taskId: QString, error: QString*): bool
+  {static} +calculateNextRun(task: ScheduledBackupTask, after: QDateTime): QDateTime
+  .. signals ..
+  +tasksChanged(): void
+  +jobStatusChanged(taskId: QString, status: QString): void
+  +jobProgressChanged(taskId: QString, percent: int): void
+  +logMessage(message: QString): void
+  --
+  -persist(error: QString*): bool
+  -validateTaskDefinition(taskId: QString, name: QString, config: BackupConfig, maxVersions: int, error: QString*): bool
+  -validateScheduledDefinition(task: ScheduledBackupTask, error: QString*): bool
+  -validateRealtimeDefinition(task: RealtimeBackupTask, error: QString*): bool
+  -checkRuntimeReadiness(config: BackupConfig, requireDirectory: bool, requireWritableTarget: bool, error: QString*): bool
+  -normalizeLoadedTasks(): void
+  -evaluateSchedules(): void
+  -refreshRealtimeWatchers(): void
+  -removeRealtimeWatcher(taskId: QString): void
+  -handleRealtimeChange(taskId: QString): void
+  -handleRealtimeDebounce(taskId: QString): void
+  -restorePendingRetries(): void
+  -scheduleRealtimeRetry(taskId: QString, reason: QString): void
+  -handleRealtimeRetry(taskId: QString): void
+  -clearRealtimeRetry(taskId: QString): void
+  {static} -retryDelaySeconds(attempt: int): int
+  -enqueueScheduledTask(task: ScheduledBackupTask): bool
+  -enqueueRealtimeTask(task: RealtimeBackupTask): bool
+  -enqueueJob(job: PendingJob): bool
+  -removePendingJobs(deduplicationKey: QString): void
+  -processQueue(): void
+  -handleManagerFinished(requestId: QString, success: bool, message: QString, outputPath: QString, warning: QString): void
+  -handleManagerRunningChanged(running: bool): void
+  -updateTaskAfterRun(job: PendingJob, success: bool, status: QString): void
+  -setTaskStatus(kind: JobKind, taskId: QString, state: AutomaticTaskState, status: QString): void
+  -findScheduledTask(taskId: QString): ScheduledBackupTask*
+  -findRealtimeTask(taskId: QString): RealtimeBackupTask*
+  -findScheduledTask(taskId: QString) const: ScheduledBackupTask const*
+  -findRealtimeTask(taskId: QString) const: RealtimeBackupTask const*
+  --
+  -backupManager_: BackupManager* = nullptr
+  -configStore_: AutomationConfigStore
+  -scheduledTasks_: QList<ScheduledBackupTask>
+  -realtimeTasks_: QList<RealtimeBackupTask>
+  -scheduleTimer_: QTimer* = nullptr
+  -watcherHealthTimer_: QTimer* = nullptr
+  -realtimeWatchers_: QHash<QString, RealtimeWatchState*>
+  -retryTimers_: QHash<QString, QTimer*>
+  -pendingJobs_: QQueue<PendingJob>
+  -pendingKeys_: QSet<QString>
+  -retriggerKeys_: QSet<QString>
+  -runtimeStatuses_: QHash<QString, QString>
+  -taskStates_: QHash<QString, AutomaticTaskState>
+  -activeJob_: optional<PendingJob>
+  -managerRunning_: bool = false
+  -started_: bool = false
+}
+
+}
+
+class BackupManager <<service reference>>
+class AutomationConfigStore <<service reference>>
+class DirectoryChangeMonitor <<service reference>>
+class BackupRetentionManager <<service reference>>
+class "自动任务数据模型\nScheduledBackupTask / RealtimeBackupTask\nAutomaticTaskState / BackupConfig" as TaskModel <<reference>>
+
+AutomaticBackupService --|> QObject
+AutomaticBackupService --> BackupManager : 非拥有引用 / 提交任务
+AutomaticBackupService *-- AutomationConfigStore
+AutomaticBackupService ..> BackupRetentionManager
+AutomaticBackupService *-- "2" QTimer
+AutomaticBackupService *-- "0..*" PendingJob
+AutomaticBackupService *-- "0..*" RealtimeWatchState
+AutomaticBackupService ..> TaskModel
+PendingJob --> JobKind
+PendingJob ..> TaskModel
+RealtimeWatchState --> DirectoryChangeMonitor
+RealtimeWatchState *-- QTimer
+
+@enduml

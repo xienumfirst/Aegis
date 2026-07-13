@@ -1,0 +1,62 @@
+@startuml
+
+!pragma layout smetana
+
+title Aegis 备份恢复用例图
+
+top to bottom direction
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+
+actor "用户" as User
+
+rectangle "Aegis 备份恢复" {
+    usecase "选择备份源" as SelectBackup
+    usecase "设置恢复目录和覆盖策略" as Configure
+    usecase "执行备份恢复" as Restore
+    usecase "查看进度和结果" as Progress
+    usecase "识别、校验并准备备份源" as Prepare
+    usecase "执行恢复前检查" as Preflight
+    usecase "恢复并校验普通文件与目录" as Regular
+    usecase "恢复硬链接关系" as HardLink
+    usecase "恢复符号链接" as SymbolicLink
+}
+
+actor "Windows UAC" as UAC
+
+User --> SelectBackup
+User --> Configure
+User --> Restore
+User --> Progress
+UAC --> SymbolicLink : 授权创建链接
+
+Restore .> Prepare : <<include>>
+Prepare .> Preflight : <<include>>
+Preflight .> Regular : <<include>>
+HardLink .> Regular : <<extend>>
+SymbolicLink .> Regular : <<extend>>
+
+note bottom of Prepare
+  支持备份目录、qbak、qbakz、qbakze；
+  qbakze 需要输入密码；处理顺序为解密 -> 解压 -> 解包。
+end note
+
+note bottom of Preflight
+  创建恢复目录前检查路径安全、清单有效性，
+  以及已有硬链接源的内容一致性。
+end note
+
+note bottom of HardLink
+  清单包含硬链接时执行。同组成员均被备份时继续共享底层文件；
+  只有一个成员时按普通文件内容恢复。
+end note
+
+note bottom of SymbolicLink
+  清单包含符号链接时执行。目标在备份集中时指向恢复后的目标；
+  否则保留原始链接目标，权限不足时申请管理员授权。
+end note
+
+@enduml

@@ -1,0 +1,15 @@
+@startuml
+
+class User {
+    -name : String
+    +login() : bool
+}
+
+class BackupTask {
+    -sourcePath : String
+    +execute() : void
+}
+
+User "1" --> "*" BackupTask : 创建
+
+@enduml

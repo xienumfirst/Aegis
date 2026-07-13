@@ -1,6 +1,7 @@
 #include "TestUtils.h"
 
 #include "core/BackupEngine.h"
+#include "core/EncryptionStrategy.h"
 
 #include <QDataStream>
 #include <QDir>
@@ -22,6 +23,7 @@ private slots:
     void compressedPackageRoundTrip_data();
     void compressedPackageRoundTrip();
     void packageProgressReportsIntermediateValues();
+    void encryptedPackageRoundTrip_data();
     void encryptedPackageRoundTrip();
     void encryptedPackageRejectsWrongPassword();
     void encryptedPackageProgressReportsIntermediateValues();
@@ -244,8 +246,20 @@ void BackupPackageTest::packageProgressReportsIntermediateValues()
     QVERIFY(hasIntermediateProgress);
 }
 
+void BackupPackageTest::encryptedPackageRoundTrip_data()
+{
+    QTest::addColumn<int>("algorithm");
+    for (backup::EncryptionAlgorithm algorithm :
+         backup::EncryptionStrategyFactory::supportedAlgorithms()) {
+        const QByteArray rowName = backup::EncryptionStrategyFactory::displayName(algorithm)
+                                       .toLatin1();
+        QTest::newRow(rowName.constData()) << static_cast<int>(algorithm);
+    }
+}
+
 void BackupPackageTest::encryptedPackageRoundTrip()
 {
+    QFETCH(int, algorithm);
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
@@ -259,7 +273,7 @@ void BackupPackageTest::encryptedPackageRoundTrip()
     backup::BackupConfig config = makeBackupConfig(sourceDir, backupDir);
     config.outputMode = backup::BackupConfig::OutputMode::EncryptedCompressedPackage;
     config.compressionAlgorithm = backup::CompressionAlgorithm::Lz4;
-    config.encryptionAlgorithm = backup::EncryptionAlgorithm::XChaCha20Poly1305Ietf;
+    config.encryptionAlgorithm = static_cast<backup::EncryptionAlgorithm>(algorithm);
     config.encryptionPassword = QByteArray("package-password");
 
     backup::BackupEngine engine;

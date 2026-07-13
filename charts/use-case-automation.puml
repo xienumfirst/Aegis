@@ -1,0 +1,54 @@
+@startuml
+
+!pragma layout smetana
+
+title Aegis 自动备份与系统托盘用例总览
+
+top to bottom direction
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+
+actor "用户" as User
+
+rectangle "Aegis 自动备份" {
+    usecase "管理定时备份" as ManageScheduled
+    usecase "管理实时备份" as ManageRealtime
+    usecase "立即执行所选任务" as RunNow
+    usecase "使用系统托盘" as Tray
+    usecase "到期执行定时任务" as ScheduledRun
+    usecase "目录变化后执行任务" as RealtimeRun
+    usecase "串行执行自动备份" as Execute
+    usecase "更新任务状态" as Status
+    usecase "清理超额历史版本" as Cleanup
+}
+
+actor "系统时钟" as Clock
+actor "Windows 文件系统\n变化通知" as FileSystem
+
+User --> ManageScheduled
+User --> ManageRealtime
+User --> RunNow
+User --> Tray
+Clock --> ScheduledRun
+FileSystem --> RealtimeRun
+
+ScheduledRun .> Execute : <<include>>
+RealtimeRun .> Execute : <<include>>
+RunNow .> Execute : <<include>>
+Execute .> Status : <<include>>
+Cleanup .> Execute : <<extend>>\n[成功且版本超限]
+
+note bottom of Execute
+  自动任务支持目录、qbak 和 qbakz；
+  不保存密码，当前不提供 qbakze。
+end note
+
+note bottom of Tray
+  关闭窗口后自动任务继续运行；托盘可打开
+  四个功能页面，也可以完全退出程序。
+end note
+
+@enduml

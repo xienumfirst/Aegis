@@ -1,0 +1,46 @@
+@startuml
+
+!pragma layout smetana
+
+title Aegis 定时备份用例图
+
+top to bottom direction
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+
+actor "用户" as User
+actor "系统时钟" as Clock
+
+rectangle "Aegis 定时备份" {
+    usecase "维护任务定义" as Maintain
+    usecase "立即执行" as RunNow
+    usecase "检查计划时间和路径" as Check
+    usecase "执行备份并更新状态" as Execute
+    usecase "等待路径恢复" as WaitSource
+    usecase "清理超额历史版本" as Cleanup
+}
+
+User --> Maintain
+User --> RunNow
+Clock --> Check
+
+RunNow .> Check : <<include>>
+Check .> Execute : <<include>>
+WaitSource .> Check : <<extend>>
+Cleanup .> Execute : <<extend>>
+
+note bottom of Maintain
+  新建、编辑、删除、启用或停用任务；设置源路径、
+  目标目录、输出方式、保留版本数和执行计划；
+  任务定义、运行时间和状态统一保存到 automation.json。
+end note
+
+note bottom of WaitSource
+  路径暂不可用时，当前每 15 秒重新检查运行条件；
+  路径恢复后继续按计划运行。
+end note
+
+@enduml

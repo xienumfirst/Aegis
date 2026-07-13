@@ -33,6 +33,9 @@
 #include <QSet>
 #include <QTemporaryDir>
 
+#include <algorithm>
+#include <utility>
+
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -164,6 +167,218 @@ namespace backup
                 }
             }
             return {};
+        }
+
+        QString restorePathKey(const QString &relativePath)
+        {
+            const QString normalized = FileScanner::normalizeRelativePath(relativePath);
+#ifdef Q_OS_WIN
+            return normalized.toCaseFolded();
+#else
+            return normalized;
+#endif
+        }
+
+        bool isSha256Hex(const QString &value)
+        {
+            if (value.size() != 64)
+            {
+                return false;
+            }
+            return std::all_of(value.cbegin(), value.cend(), [](QChar character)
+                               {
+                const ushort code = character.unicode();
+                return (code >= '0' && code <= '9')
+                       || (code >= 'a' && code <= 'f')
+                       || (code >= 'A' && code <= 'F'); });
+        }
+
+        bool validateRestoreManifest(const QList<DirectoryEntry> &directories,
+                                     const QList<FileEntry> &files,
+                                     const QList<HardLinkEntry> &hardLinks,
+                                     const QList<LinkEntry> &links,
+                                     const QString &filesDir,
+                                     QString *errorMessage)
+        {
+            if (errorMessage != nullptr)
+            {
+                errorMessage->clear();
+            }
+            QHash<QString, QString> entryTypeByPath;
+            QSet<QString> nonDirectoryPaths;
+            QSet<QString> allPaths;
+            QStringList normalizedPaths;
+
+            const auto registerPath = [&](const QString &relativePath,
+                                          const QString &entryType,
+                                          bool directory) -> bool
+            {
+                if (!FileScanner::isSafeRelativePath(relativePath))
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("清单包含不安全的%1路径：%2")
+                                            .arg(entryType, relativePath);
+                    }
+                    return false;
+                }
+
+                const QString normalized = FileScanner::normalizeRelativePath(relativePath);
+                const QString key = restorePathKey(normalized);
+                if (entryTypeByPath.contains(key))
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("清单路径重复或类型冲突：%1（%2 与 %3）")
+                                            .arg(normalized,
+                                                 entryTypeByPath.value(key),
+                                                 entryType);
+                    }
+                    return false;
+                }
+
+                entryTypeByPath.insert(key, entryType);
+                allPaths.insert(key);
+                normalizedPaths.append(normalized);
+                if (!directory)
+                {
+                    nonDirectoryPaths.insert(key);
+                }
+                return true;
+            };
+
+            for (const DirectoryEntry &entry : directories)
+            {
+                if (!registerPath(entry.relativePath, QStringLiteral("目录"), true))
+                {
+                    return false;
+                }
+            }
+
+            QHash<QString, FileEntry> fileByPath;
+            for (const FileEntry &entry : files)
+            {
+                if (!registerPath(entry.relativePath, QStringLiteral("文件"), false))
+                {
+                    return false;
+                }
+                if (entry.size < 0 || !isSha256Hex(entry.sha256))
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("清单文件元数据无效：%1")
+                                            .arg(entry.relativePath);
+                    }
+                    return false;
+                }
+
+                QString pathError;
+                if (!FileSystemUtils::isPathChainSafeForRestore(filesDir,
+                                                                entry.relativePath,
+                                                                false,
+                                                                &pathError))
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("备份文件路径不安全：%1")
+                                            .arg(pathError);
+                    }
+                    return false;
+                }
+
+                const QString sourcePath = QDir(filesDir).filePath(entry.relativePath);
+                const QFileInfo sourceInfo(sourcePath);
+                if (!FileSystemUtils::isRegularFileOnDisk(sourcePath)
+                    || sourceInfo.size() != entry.size)
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("备份文件缺失、类型错误或大小不一致：%1")
+                                            .arg(entry.relativePath);
+                    }
+                    return false;
+                }
+                fileByPath.insert(restorePathKey(entry.relativePath), entry);
+            }
+
+            for (const HardLinkEntry &entry : hardLinks)
+            {
+                if (!registerPath(entry.relativePath, QStringLiteral("硬链接"), false)
+                    || !FileScanner::isSafeRelativePath(entry.sourceRelativePath))
+                {
+                    if (errorMessage != nullptr && errorMessage->isEmpty())
+                    {
+                        *errorMessage = QStringLiteral("清单硬链接元数据无效：%1")
+                                            .arg(entry.relativePath);
+                    }
+                    return false;
+                }
+
+                const QString sourceKey = restorePathKey(entry.sourceRelativePath);
+                if (!fileByPath.contains(sourceKey)
+                    || sourceKey == restorePathKey(entry.relativePath))
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("硬链接源文件未记录或与目标相同：%1 -> %2")
+                                            .arg(entry.relativePath,
+                                                 entry.sourceRelativePath);
+                    }
+                    return false;
+                }
+            }
+
+            for (const LinkEntry &entry : links)
+            {
+                if (!registerPath(entry.relativePath, QStringLiteral("符号链接"), false)
+                    || entry.targetPath.isEmpty())
+                {
+                    if (errorMessage != nullptr && errorMessage->isEmpty())
+                    {
+                        *errorMessage = QStringLiteral("清单符号链接元数据无效：%1")
+                                            .arg(entry.relativePath);
+                    }
+                    return false;
+                }
+            }
+
+            for (const QString &relativePath : std::as_const(normalizedPaths))
+            {
+                QString parentPath = QFileInfo(relativePath).path();
+                while (parentPath != QStringLiteral(".") && !parentPath.isEmpty())
+                {
+                    if (nonDirectoryPaths.contains(restorePathKey(parentPath)))
+                    {
+                        if (errorMessage != nullptr)
+                        {
+                            *errorMessage = QStringLiteral("清单路径层级冲突，父路径不是目录：%1")
+                                                .arg(parentPath);
+                        }
+                        return false;
+                    }
+                    parentPath = QFileInfo(parentPath).path();
+                }
+            }
+
+            for (const LinkEntry &entry : links)
+            {
+                if (entry.internalTargetRelativePath.isEmpty())
+                {
+                    continue;
+                }
+                if (!FileScanner::isSafeRelativePath(entry.internalTargetRelativePath)
+                    || !allPaths.contains(restorePathKey(entry.internalTargetRelativePath)))
+                {
+                    if (errorMessage != nullptr)
+                    {
+                        *errorMessage = QStringLiteral("清单符号链接的内部目标无效：%1 -> %2")
+                                            .arg(entry.relativePath,
+                                                 entry.internalTargetRelativePath);
+                    }
+                    return false;
+                }
+            }
+            return true;
         }
 
     } // namespace
@@ -482,6 +697,7 @@ namespace backup
                                       targetPath,
                                       fileInfo.lastModified(),
                                       false,
+                                      {},
                                       &copyError,
                                       [&reportFileStageProgress](quint64 processedBytes,
                                                                  quint64 totalBytes)
@@ -863,8 +1079,137 @@ namespace backup
         const QList<LinkEntry> links = manifest.links();
         const QList<FileEntry> files = manifest.files();
         const QList<HardLinkEntry> hardLinks = manifest.hardLinks();
+        QString pathSafetyError;
+        if (!FileSystemUtils::isPathChainSafeForRestore(backupDir.absolutePath(),
+                                                        QStringLiteral("files"),
+                                                        true,
+                                                        &pathSafetyError))
+        {
+            result.message = QStringLiteral("备份文件目录不安全：%1").arg(pathSafetyError);
+            return result;
+        }
+        if (!validateRestoreManifest(directories,
+                                     files,
+                                     hardLinks,
+                                     links,
+                                     filesDir,
+                                     &errorMessage))
+        {
+            result.message = errorMessage;
+            return result;
+        }
+
+        const auto validateRestorePath = [&restoreDir, &result](const QString &relativePath,
+                                                                 bool includeLeaf) -> bool
+        {
+            QString pathError;
+            if (FileSystemUtils::isPathChainSafeForRestore(restoreDir.absolutePath(),
+                                                           relativePath,
+                                                           includeLeaf,
+                                                           &pathError))
+            {
+                return true;
+            }
+            result.message = QStringLiteral("恢复目标路径不安全：%1").arg(pathError);
+            return false;
+        };
+
+        for (const DirectoryEntry &entry : directories)
+        {
+            if (!validateRestorePath(entry.relativePath, true))
+            {
+                return result;
+            }
+        }
+        for (const FileEntry &entry : files)
+        {
+            if (!validateRestorePath(entry.relativePath, false))
+            {
+                return result;
+            }
+        }
+        for (const HardLinkEntry &entry : hardLinks)
+        {
+            if (!validateRestorePath(entry.relativePath, false)
+                || !validateRestorePath(entry.sourceRelativePath, false))
+            {
+                return result;
+            }
+        }
+        for (const LinkEntry &entry : links)
+        {
+            if (!validateRestorePath(entry.relativePath, false)
+                || (!entry.internalTargetRelativePath.isEmpty()
+                    && !validateRestorePath(entry.internalTargetRelativePath, false)))
+            {
+                return result;
+            }
+        }
+
         int completedItems = 0;
         const int totalItems = directories.size() + links.size() + files.size() + hardLinks.size();
+        constexpr int kValidationProgressSpan = 20;
+        constexpr int kRestoreProgressSpan = 100 - kValidationProgressSpan;
+        const auto reportRestoreItemProgress = [this,
+                                                totalItems,
+                                                kValidationProgressSpan,
+                                                kRestoreProgressSpan](int completed,
+                                                                      int itemPercent = 0)
+        {
+            const int boundedItemPercent = qBound(0, itemPercent, 100);
+            const long double completedEquivalent = static_cast<long double>(completed)
+                                                    + static_cast<long double>(boundedItemPercent) / 100.0L;
+            const int restorePercent = totalItems <= 0
+                                           ? 100
+                                           : kValidationProgressSpan
+                                                 + static_cast<int>((completedEquivalent
+                                                                     / static_cast<long double>(totalItems))
+                                                                    * kRestoreProgressSpan);
+            reportProgressPercent(qBound(kValidationProgressSpan, restorePercent, 100));
+        };
+
+        long double totalValidationBytes = 0.0L;
+        for (const FileEntry &entry : files)
+        {
+            totalValidationBytes += static_cast<long double>(entry.size);
+        }
+        long double validatedBytes = 0.0L;
+        writeLog(QStringLiteral("正在验证备份清单与文件完整性。"));
+        for (const FileEntry &entry : files)
+        {
+            const QString sourcePath = QDir(filesDir).filePath(entry.relativePath);
+            QString hashError;
+            const QString sourceHash = hashFile(
+                sourcePath,
+                &hashError,
+                [this,
+                 validatedBytes,
+                 totalValidationBytes,
+                 kValidationProgressSpan](quint64 processedBytes,
+                                          quint64)
+                {
+                    const long double currentBytes = validatedBytes
+                                                     + static_cast<long double>(processedBytes);
+                    const int percent = totalValidationBytes <= 0.0L
+                                            ? kValidationProgressSpan
+                                            : static_cast<int>((currentBytes / totalValidationBytes)
+                                                               * kValidationProgressSpan);
+                    reportProgressPercent(qBound(0, percent, kValidationProgressSpan));
+                });
+            if (sourceHash.isEmpty())
+            {
+                result.message = hashError;
+                return result;
+            }
+            if (sourceHash.compare(entry.sha256, Qt::CaseInsensitive) != 0)
+            {
+                result.message = QStringLiteral("备份文件校验失败：%1").arg(entry.relativePath);
+                return result;
+            }
+            validatedBytes += static_cast<long double>(entry.size);
+        }
+        reportProgressPercent(kValidationProgressSpan);
+
         QSet<QString> requiredHardLinkSources;
         QHash<QString, FileEntry> fileEntryByRelativePath;
         QSet<QString> availableHardLinkSources;
@@ -951,9 +1296,8 @@ namespace backup
 
         for (const DirectoryEntry &entry : directories)
         {
-            if (!FileScanner::isSafeRelativePath(entry.relativePath))
+            if (!validateRestorePath(entry.relativePath, true))
             {
-                result.message = QStringLiteral("清单包含不安全目录路径：%1").arg(entry.relativePath);
                 return result;
             }
 
@@ -967,35 +1311,31 @@ namespace backup
             result.processedDirectories += 1;
             completedItems += 1;
             writeLog(QStringLiteral("已创建目录：%1").arg(entry.relativePath));
-            reportProgress(completedItems, totalItems);
+            reportRestoreItemProgress(completedItems);
         }
 
         for (int index = 0; index < files.size(); ++index)
         {
             const FileEntry &entry = files.at(index);
-            if (!FileScanner::isSafeRelativePath(entry.relativePath))
+            if (!validateRestorePath(entry.relativePath, false))
             {
-                result.message = QStringLiteral("清单包含不安全路径：%1").arg(entry.relativePath);
                 return result;
             }
 
             const QString sourcePath = QDir(filesDir).filePath(entry.relativePath);
             const QString targetPath = restoreDir.filePath(entry.relativePath);
             const int itemStart = completedItems;
-            const auto reportFileStageProgress = [this, itemStart, totalItems](int stageStart,
-                                                                               int stageSpan,
-                                                                               quint64 processedBytes,
-                                                                               quint64 totalBytes)
+            const auto reportFileStageProgress = [&reportRestoreItemProgress,
+                                                  itemStart](quint64 processedBytes,
+                                                             quint64 totalBytes)
             {
-                const int stagePercent = totalBytes == 0
-                                             ? stageStart + stageSpan
-                                             : stageStart + static_cast<int>(
-                                                                (static_cast<long double>(processedBytes) / static_cast<long double>(totalBytes)) * static_cast<long double>(stageSpan));
-                const int percent = totalItems <= 0
-                                        ? 100
-                                        : static_cast<int>(
-                                              (static_cast<qint64>(itemStart) * 100 + qBound(0, stagePercent, 100)) / totalItems);
-                reportProgressPercent(percent);
+                const int itemPercent = totalBytes == 0
+                                            ? 100
+                                            : static_cast<int>(
+                                                  (static_cast<long double>(processedBytes)
+                                                   / static_cast<long double>(totalBytes))
+                                                  * 100.0L);
+                reportRestoreItemProgress(itemStart, itemPercent);
             };
 
             if (!FileSystemUtils::pathExistsOnDisk(sourcePath))
@@ -1011,11 +1351,7 @@ namespace backup
                 {
                     if (!validateExistingHardLinkSource(entry,
                                                         targetPath,
-                                                        [&reportFileStageProgress](quint64 processedBytes,
-                                                                                   quint64 totalBytes)
-                                                        {
-                                                            reportFileStageProgress(0, 100, processedBytes, totalBytes);
-                                                        }))
+                                                        reportFileStageProgress))
                     {
                         return result;
                     }
@@ -1026,7 +1362,7 @@ namespace backup
                 result.skippedFiles += 1;
                 writeLog(QStringLiteral("已跳过现有文件：%1").arg(entry.relativePath));
                 completedItems += 1;
-                reportProgress(completedItems, totalItems);
+                reportRestoreItemProgress(completedItems);
                 continue;
             }
 
@@ -1035,36 +1371,11 @@ namespace backup
                                       targetPath,
                                       entry.lastModified,
                                       config.overwriteExisting,
+                                      entry.sha256,
                                       &copyError,
-                                      [&reportFileStageProgress](quint64 processedBytes,
-                                                                 quint64 totalBytes)
-                                      {
-                                          reportFileStageProgress(0, 60, processedBytes, totalBytes);
-                                      }))
+                                      reportFileStageProgress))
             {
                 result.message = copyError;
-                return result;
-            }
-
-            QString hashError;
-            const QString restoredHash = hashFile(targetPath,
-                                                  &hashError,
-                                                  [&reportFileStageProgress](quint64 processedBytes,
-                                                                             quint64 totalBytes)
-                                                  {
-                                                      reportFileStageProgress(60,
-                                                                              40,
-                                                                              processedBytes,
-                                                                              totalBytes);
-                                                  });
-            if (restoredHash.isEmpty())
-            {
-                result.message = hashError;
-                return result;
-            }
-            if (restoredHash != entry.sha256)
-            {
-                result.message = QStringLiteral("文件校验失败：%1").arg(entry.relativePath);
                 return result;
             }
 
@@ -1077,14 +1388,14 @@ namespace backup
             result.processedBytes += entry.size;
             completedItems += 1;
             writeLog(QStringLiteral("已还原：%1").arg(entry.relativePath));
-            reportProgress(completedItems, totalItems);
+            reportRestoreItemProgress(completedItems);
         }
 
         for (const HardLinkEntry &entry : hardLinks)
         {
-            if (!FileScanner::isSafeRelativePath(entry.relativePath) || !FileScanner::isSafeRelativePath(entry.sourceRelativePath))
+            if (!validateRestorePath(entry.relativePath, false)
+                || !validateRestorePath(entry.sourceRelativePath, false))
             {
-                result.message = QStringLiteral("清单包含不安全的硬链接路径：%1").arg(entry.relativePath);
                 return result;
             }
 
@@ -1095,7 +1406,7 @@ namespace backup
                 result.skippedFiles += 1;
                 completedItems += 1;
                 writeLog(QStringLiteral("已跳过现有硬链接目标：%1").arg(entry.relativePath));
-                reportProgress(completedItems, totalItems);
+                reportRestoreItemProgress(completedItems);
                 continue;
             }
 
@@ -1128,15 +1439,27 @@ namespace backup
             completedItems += 1;
             writeLog(QStringLiteral("已还原硬链接：%1 -> %2")
                          .arg(entry.relativePath, entry.sourceRelativePath));
-            reportProgress(completedItems, totalItems);
+            reportRestoreItemProgress(completedItems);
         }
 
         for (const LinkEntry &entry : links)
         {
-            if (!FileScanner::isSafeRelativePath(entry.relativePath))
+            if (!validateRestorePath(entry.relativePath, false))
             {
-                result.message = QStringLiteral("清单包含不安全链接路径：%1").arg(entry.relativePath);
                 return result;
+            }
+
+            const QString targetPath = restoreDir.filePath(entry.relativePath);
+            const QFileInfo targetInfo(targetPath);
+            if ((FileSystemUtils::pathExistsOnDisk(targetPath) || targetInfo.isSymLink())
+                && !config.overwriteExisting)
+            {
+                result.skippedFiles += 1;
+                completedItems += 1;
+                writeLog(QStringLiteral("已跳过现有符号链接放置路径：%1")
+                             .arg(entry.relativePath));
+                reportRestoreItemProgress(completedItems);
+                continue;
             }
 
             QString createError;
@@ -1149,13 +1472,13 @@ namespace backup
             result.processedLinks += 1;
             completedItems += 1;
             writeLog(QStringLiteral("已还原链接：%1").arg(entry.relativePath));
-            reportProgress(completedItems, totalItems);
+            reportRestoreItemProgress(completedItems);
         }
 
-        reportProgress(1, 1);
+        reportProgressPercent(100);
         result.success = true;
         result.outputPath = restoreDir.absolutePath();
-        result.message = QStringLiteral("还原完成：恢复普通文件 %1 个，创建目录 %2 个，恢复符号链接 %3 个，恢复硬链接 %4 个，跳过已有文件 %5 个。")
+        result.message = QStringLiteral("还原完成：恢复普通文件 %1 个，创建目录 %2 个，恢复符号链接 %3 个，恢复硬链接 %4 个，跳过已有条目 %5 个。")
                              .arg(result.processedFiles)
                              .arg(result.processedDirectories)
                              .arg(result.processedLinks)
@@ -1289,6 +1612,7 @@ namespace backup
                                             const QString &targetPath,
                                             const QDateTime &lastModified,
                                             bool overwriteExisting,
+                                            const QString &expectedSha256,
                                             QString *errorMessage,
                                             const ByteProgressCallback &progressCallback) const
     {
@@ -1302,7 +1626,9 @@ namespace backup
             return false;
         }
 
-        if (FileSystemUtils::pathExistsOnDisk(targetPath))
+        const bool targetExists = FileSystemUtils::pathExistsOnDisk(targetPath)
+                                  || targetInfo.isSymLink();
+        if (targetExists)
         {
             if (!overwriteExisting)
             {
@@ -1312,18 +1638,11 @@ namespace backup
                 }
                 return false;
             }
-            bool removed = QFile::remove(targetPath);
-#ifdef Q_OS_WIN
-            if (!removed && FileSystemUtils::isWindowsShortcutFile(targetInfo))
-            {
-                removed = DeleteFileW(reinterpret_cast<LPCWSTR>(targetPath.utf16())) != 0;
-            }
-#endif
-            if (!removed)
+            if (targetInfo.isDir() && !targetInfo.isSymLink())
             {
                 if (errorMessage != nullptr)
                 {
-                    *errorMessage = QStringLiteral("无法覆盖目标文件：%1").arg(targetPath);
+                    *errorMessage = QStringLiteral("无法用文件覆盖现有目录：%1").arg(targetPath);
                 }
                 return false;
             }
@@ -1351,6 +1670,7 @@ namespace backup
 
         const quint64 totalBytes = static_cast<quint64>(QFileInfo(sourcePath).size());
         quint64 processedBytes = 0;
+        QCryptographicHash copiedHash(QCryptographicHash::Sha256);
         if (progressCallback)
         {
             progressCallback(processedBytes, totalBytes);
@@ -1374,11 +1694,25 @@ namespace backup
                 }
                 return false;
             }
+            copiedHash.addData(chunk);
             processedBytes += static_cast<quint64>(chunk.size());
             if (progressCallback)
             {
                 progressCallback(processedBytes, totalBytes);
             }
+        }
+
+        if (!expectedSha256.isEmpty()
+            && QString::fromLatin1(copiedHash.result().toHex())
+                       .compare(expectedSha256, Qt::CaseInsensitive)
+                   != 0)
+        {
+            if (errorMessage != nullptr)
+            {
+                *errorMessage = QStringLiteral("文件校验失败，未写入恢复目标：%1")
+                                    .arg(sourcePath);
+            }
+            return false;
         }
 
         if (!targetFile.commit())
@@ -1467,7 +1801,7 @@ namespace backup
             {
                 if (errorMessage != nullptr)
                 {
-                    *errorMessage = QStringLiteral("链接目标路径已存在：%1").arg(targetPath);
+                    *errorMessage = QStringLiteral("符号链接放置路径已存在：%1").arg(targetPath);
                 }
                 return false;
             }

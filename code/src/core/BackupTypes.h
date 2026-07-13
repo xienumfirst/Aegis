@@ -40,10 +40,14 @@ namespace backup
      * @enum EncryptionAlgorithm
      * @brief 支持的加密算法枚举
      * - XChaCha20Poly1305Ietf: 现代化的认证加密算法，基于libsodium库
+     * - Aes256Gcm: AES-256-GCM认证加密算法，需要CPU硬件支持
+     * - Aegis256: AEGIS-256认证加密算法，优先用于支持AES硬件加速的平台
      */
     enum class EncryptionAlgorithm
     {
-        XChaCha20Poly1305Ietf = 1 ///< XChaCha20 + Poly1305 AEAD加密
+        XChaCha20Poly1305Ietf = 1, ///< XChaCha20 + Poly1305 AEAD加密
+        Aes256Gcm = 2,             ///< AES-256-GCM AEAD加密
+        Aegis256 = 3               ///< AEGIS-256 AEAD加密
     };
 
     /**

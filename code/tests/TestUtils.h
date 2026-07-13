@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QStringList>
 #include <QtTest>
 
@@ -230,6 +231,31 @@ inline bool createTestHardLink(const QString &existingPath,
         return false;
     }
     return true;
+#endif
+}
+
+inline bool createTestJunction(const QString &targetPath,
+                               const QString &junctionPath,
+                               QString *errorMessage)
+{
+#ifdef Q_OS_WIN
+    makeDir(QFileInfo(junctionPath).absolutePath());
+    const int exitCode = QProcess::execute(QStringLiteral("cmd.exe"),
+                                           {QStringLiteral("/d"),
+                                            QStringLiteral("/c"),
+                                            QStringLiteral("mklink"),
+                                            QStringLiteral("/J"),
+                                            QDir::toNativeSeparators(junctionPath),
+                                            QDir::toNativeSeparators(targetPath)});
+    if (exitCode != 0) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("mklink /J 退出码：%1").arg(exitCode);
+        }
+        return false;
+    }
+    return true;
+#else
+    return createTestSymlink(targetPath, junctionPath, true, errorMessage);
 #endif
 }
 

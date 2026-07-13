@@ -27,6 +27,8 @@ class AutomationPage : public QWidget
 public:
     explicit AutomationPage(backup::AutomaticBackupService *service,
                             QWidget *parent = nullptr);
+    void showScheduledTab();
+    void showRealtimeTab();
 
 private:
     QWidget *createScheduledTab();

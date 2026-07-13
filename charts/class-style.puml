@@ -1,0 +1,35 @@
+' Shared visual rules for Aegis class diagrams.
+!theme plain
+
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam roundcorner 0
+skinparam linetype polyline
+skinparam packageStyle rectangle
+skinparam ArrowThickness 1
+skinparam classAttributeIconSize 0
+skinparam stereotypeFontSize 11
+skinparam classHeaderBackgroundColor #EEF2F7
+
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #475569
+  FontColor #111827
+  ArrowColor #475569
+}
+
+skinparam package {
+  BackgroundColor #F8FAFC
+  BorderColor #94A3B8
+  FontColor #1F2937
+}
+
+skinparam note {
+  BackgroundColor #FFFBEA
+  BorderColor #A8A29E
+  FontColor #292524
+}
+
+hide circle

@@ -1,0 +1,46 @@
+@startuml
+
+!pragma layout smetana
+
+title Aegis 数据备份系统用例总览
+
+top to bottom direction
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+
+actor "用户" as User
+
+rectangle "Aegis 数据备份系统" {
+    usecase "执行手动备份" as ManualBackup
+    usecase "恢复备份" as Restore
+    usecase "查看运行日志" as Log
+    usecase "管理定时备份" as Scheduled
+    usecase "管理实时备份" as Realtime
+    usecase "使用系统托盘" as Tray
+    usecase "执行定时任务" as RunScheduled
+    usecase "响应目录变化" as RunRealtime
+}
+
+actor "系统时钟" as Clock
+actor "Windows 文件系统\n变化通知" as FileSystem
+actor "Windows UAC" as UAC
+
+User --> ManualBackup
+User --> Restore
+User --> Log
+User --> Scheduled
+User --> Realtime
+User --> Tray
+Clock --> RunScheduled
+FileSystem --> RunRealtime
+UAC --> Restore : 授权恢复符号链接
+
+note bottom of Tray
+  关闭主窗口后自动任务继续在托盘运行；
+  托盘可打开四个功能页面或退出程序。
+end note
+
+@enduml

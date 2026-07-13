@@ -29,6 +29,7 @@ void AutomationConfigStoreTest::roundTripsAllTaskFieldsWithoutPersistingPassword
     scheduled.backupConfig.targetRootDir = QStringLiteral("E:/backup");
     scheduled.backupConfig.outputMode = backup::BackupConfig::OutputMode::CompressedPackage;
     scheduled.backupConfig.compressionAlgorithm = backup::CompressionAlgorithm::Lz4;
+    scheduled.backupConfig.encryptionAlgorithm = backup::EncryptionAlgorithm::Aegis256;
     scheduled.backupConfig.encryptionPassword = QByteArrayLiteral("must-not-be-written");
     scheduled.backupConfig.filter.extensions = {QStringLiteral("cpp"), QStringLiteral("h")};
     scheduled.backupConfig.filter.nameKeyword = QStringLiteral("report");
@@ -78,6 +79,8 @@ void AutomationConfigStoreTest::roundTripsAllTaskFieldsWithoutPersistingPassword
              static_cast<int>(scheduled.backupConfig.outputMode));
     QCOMPARE(static_cast<int>(loaded.backupConfig.compressionAlgorithm),
              static_cast<int>(scheduled.backupConfig.compressionAlgorithm));
+    QCOMPARE(static_cast<int>(loaded.backupConfig.encryptionAlgorithm),
+             static_cast<int>(scheduled.backupConfig.encryptionAlgorithm));
     QVERIFY(loaded.backupConfig.encryptionPassword.isEmpty());
     QCOMPARE(loaded.backupConfig.filter.extensions, scheduled.backupConfig.filter.extensions);
     QCOMPARE(loaded.backupConfig.filter.nameKeyword, scheduled.backupConfig.filter.nameKeyword);

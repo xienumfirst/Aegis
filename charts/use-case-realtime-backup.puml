@@ -1,0 +1,52 @@
+@startuml
+
+!pragma layout smetana
+
+title Aegis 实时备份用例图
+
+top to bottom direction
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+
+actor "用户" as User
+actor "Windows 文件系统\n变化通知" as FileSystem
+
+rectangle "Aegis 实时备份" {
+    usecase "维护任务定义" as Maintain
+    usecase "立即执行" as RunNow
+    usecase "监听目录变化" as Watch
+    usecase "合并连续变化" as Debounce
+    usecase "执行备份并更新状态" as Execute
+    usecase "失败后自动重试" as Retry
+    usecase "恢复失效监听" as HealthCheck
+}
+
+User --> Maintain
+User --> RunNow
+FileSystem --> Watch
+
+Watch .> Debounce : <<include>>
+Debounce .> Execute : <<include>>
+RunNow .> Execute : <<include>>
+Retry .> Execute : <<extend>>
+HealthCheck .> Watch : <<extend>>
+
+note bottom of Maintain
+  新建、编辑、删除、启用或停用任务；设置监听目录、
+  目标目录、输出方式、保留版本数和触发间隔；
+  任务定义、运行状态和重试信息保存到 automation.json。
+end note
+
+note bottom of Debounce
+  多次连续写入只触发一次备份；
+  最短间隔防止频繁生成备份集。
+end note
+
+note bottom of Retry
+  程序重新启动后仍可继续等待下一次重试。
+end note
+
+@enduml

@@ -1,0 +1,61 @@
+@startuml
+
+!pragma layout smetana
+
+title Aegis 手动备份用例图
+
+top to bottom direction
+skinparam defaultFontName "Microsoft YaHei"
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+
+actor "用户" as User
+
+rectangle "Aegis 手动备份" {
+    usecase "选择备份源和目标目录" as Paths
+    usecase "设置备份选项" as Options
+    usecase "执行手动备份" as Backup
+    usecase "查看进度和结果" as Progress
+    usecase "设置文件筛选规则" as Filter
+    usecase "选择输出模式" as OutputMode
+    usecase "选择压缩算法" as CompressionAlgorithm
+    usecase "选择加密算法并设置密码" as EncryptionOptions
+    usecase "扫描并生成备份清单" as BuildSet
+}
+
+User --> Paths
+User --> Options
+User --> Backup
+User --> Progress
+
+Options .> OutputMode : <<include>>
+Filter .> Options : <<extend>>
+CompressionAlgorithm .> Options : <<extend>>
+EncryptionOptions .> Options : <<extend>>
+Backup .> BuildSet : <<include>>
+
+note bottom of Filter
+  扩展名、文件名关键字、最小大小、最大大小
+end note
+
+note bottom of OutputMode
+  目录备份、qbak、qbakz、qbakze
+end note
+
+note bottom of CompressionAlgorithm
+  qbakz / qbakze：RLE、Huffman、Deflate、LZ4
+end note
+
+note bottom of EncryptionOptions
+  qbakze：XChaCha20-Poly1305-IETF、
+  AES-256-GCM、AEGIS-256
+end note
+
+note bottom of BuildSet
+  计算 SHA-256，并记录普通文件、空目录、符号链接和硬链接；
+  随后按输出模式生成目录、qbak、qbakz 或 qbakze。
+end note
+
+@enduml

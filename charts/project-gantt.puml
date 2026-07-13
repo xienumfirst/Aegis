@@ -1,0 +1,125 @@
+@startgantt
+
+title Aegis 数据备份系统项目甘特图（2026.07.06 - 2026.07.17）
+
+Label on first column and left aligned
+Project starts 2026-07-06
+printscale daily
+
+saturday are colored in #F3F4F6
+sunday are colored in #F3F4F6
+
+-- 项目启动与设计 --
+
+[分析项目要求与功能边界] as [REQ] starts 2026-07-06 and ends 2026-07-06
+[确定 Qt/C++ 技术栈与分层架构] as [ARCH] starts 2026-07-06 and ends 2026-07-07
+[搭建 CMake 工程与模块目录] as [BUILD] starts 2026-07-06 and ends 2026-07-07
+[建立 Git 版本管理规范] as [GIT] starts 2026-07-07 and ends 2026-07-07
+
+-- 核心备份与恢复 --
+
+[实现文件扫描、筛选与空目录记录] as [SCAN] starts 2026-07-06 and ends 2026-07-07
+[实现目录及单文件备份恢复] as [CORE] starts 2026-07-06 and ends 2026-07-08
+[实现 manifest 清单与 SHA-256 校验] as [MANIFEST] starts 2026-07-06 and ends 2026-07-08
+[实现符号链接与管理员授权恢复] as [SYMLINK] starts 2026-07-08 and ends 2026-07-09
+[实现硬链接识别与关系恢复] as [HARDLINK] starts 2026-07-08 and ends 2026-07-10
+[完善恢复前检查与冲突处理] as [PREFLIGHT] starts 2026-07-10 and ends 2026-07-12
+
+-- 打包、压缩与加密 --
+
+[设计并实现 qbak 打包解包] as [QBAK] starts 2026-07-07 and ends 2026-07-07
+[实现压缩策略与基础算法] as [COMPRESS] starts 2026-07-07 and ends 2026-07-08
+[集成 LZ4 第三方库] as [LZ4] starts 2026-07-08 and ends 2026-07-08
+[实现 qbakz 分块压缩解压] as [CHUNK] starts 2026-07-09 and ends 2026-07-10
+[集成 libsodium 与 Argon2id 密钥派生] as [SODIUM] starts 2026-07-08 and ends 2026-07-09
+[实现 XChaCha20-Poly1305 加密包] as [XCHACHA] starts 2026-07-08 and ends 2026-07-09
+[扩展 AES-256-GCM 与 AEGIS-256] as [CRYPTO_EXT] starts 2026-07-11 and ends 2026-07-12
+[加固文件头认证与敏感密钥清理] as [CRYPTO_HARDEN] starts 2026-07-11 and ends 2026-07-13
+
+-- 自动备份与桌面集成 --
+
+[实现定时备份任务调度] as [SCHEDULED] starts 2026-07-09 and ends 2026-07-10
+[实现实时目录监听与变化合并] as [REALTIME] starts 2026-07-09 and ends 2026-07-10
+[实现失败重试与版本保留策略] as [RETRY] starts 2026-07-10 and ends 2026-07-12
+[实现任务 JSON 持久化与状态展示] as [TASK_STORE] starts 2026-07-10 and ends 2026-07-12
+[实现系统托盘与单实例运行] as [TRAY] starts 2026-07-10 and ends 2026-07-11
+
+-- GUI 设计与系统集成 --
+
+[重构备份、恢复与日志页面] as [GUI_MAIN] starts 2026-07-08 and ends 2026-07-10
+[设计自动任务管理页面] as [GUI_AUTO] starts 2026-07-09 and ends 2026-07-11
+[统一弹窗、进度与流程状态展示] as [GUI_DETAIL] starts 2026-07-10 and ends 2026-07-12
+[联调核心服务与图形界面] as [INTEGRATION] starts 2026-07-10 and ends 2026-07-13
+
+-- 测试、文档与验收 --
+
+[编写单元测试与异常边界测试] as [UNIT_TEST] starts 2026-07-07 and ends 2026-07-14
+[执行静态检查与代码审查] as [REVIEW] starts 2026-07-11 and ends 2026-07-13
+[修复审查及回归测试问题] as [FIX] starts 2026-07-12 and ends 2026-07-15
+[完善测试报告与软件边界文档] as [DOC_TEST] starts 2026-07-11 and ends 2026-07-15
+[绘制 UML 图与项目进度图] as [UML] starts 2026-07-11 and ends 2026-07-15
+[执行完整功能与大文件回归测试] as [REGRESSION] starts 2026-07-14 and ends 2026-07-15
+[整理代码、报告与展示材料] as [DELIVERY] starts 2026-07-15 and ends 2026-07-16
+[进行项目展示演练] as [REHEARSAL] starts 2026-07-16 and ends 2026-07-16
+
+[项目功能冻结] as [FREEZE] happens 2026-07-15
+[项目展示] as [DEMO] happens 2026-07-17
+[代码与项目文档提交] as [SUBMIT] happens 2026-07-17
+
+[REQ] is colored in LightBlue
+[ARCH] is colored in LightBlue
+[BUILD] is colored in LightBlue
+[GIT] is colored in LightBlue
+
+[SCAN] is colored in LightGreen
+[CORE] is colored in LightGreen
+[MANIFEST] is colored in LightGreen
+[SYMLINK] is colored in LightGreen
+[HARDLINK] is colored in LightGreen
+[PREFLIGHT] is colored in LightGreen
+
+[QBAK] is colored in Wheat
+[COMPRESS] is colored in Wheat
+[LZ4] is colored in Wheat
+[CHUNK] is colored in Wheat
+[SODIUM] is colored in Wheat
+[XCHACHA] is colored in Wheat
+[CRYPTO_EXT] is colored in Wheat
+[CRYPTO_HARDEN] is colored in Wheat
+
+[SCHEDULED] is colored in LightCyan
+[REALTIME] is colored in LightCyan
+[RETRY] is colored in LightCyan
+[TASK_STORE] is colored in LightCyan
+[TRAY] is colored in LightCyan
+
+[GUI_MAIN] is colored in Lavender
+[GUI_AUTO] is colored in Lavender
+[GUI_DETAIL] is colored in Lavender
+[INTEGRATION] is colored in Lavender
+
+[UNIT_TEST] is colored in MistyRose
+[REVIEW] is colored in MistyRose
+[FIX] is colored in MistyRose
+[DOC_TEST] is colored in MistyRose
+[UML] is colored in MistyRose
+[REGRESSION] is colored in MistyRose
+[DELIVERY] is colored in MistyRose
+[REHEARSAL] is colored in MistyRose
+
+[FREEZE] is colored in Gold
+[DEMO] is colored in Orange
+[SUBMIT] is colored in Orange
+
+legend right
+  |= 颜色 |= 阶段 |
+  |<#ADD8E6>   | 项目启动与设计 |
+  |<#90EE90>   | 核心备份与恢复 |
+  |<#F5DEB3>   | 打包、压缩与加密 |
+  |<#E0FFFF>   | 自动备份与桌面集成 |
+  |<#E6E6FA>   | GUI 与系统集成 |
+  |<#FFE4E1>   | 测试、文档与验收 |
+  |<#FFA500>   | 里程碑 |
+endlegend
+
+@endgantt

@@ -1,0 +1,65 @@
+@startuml
+
+title Aegis 备份核心构件详图
+
+allowmixing
+left to right direction
+
+skinparam defaultFontName "Microsoft YaHei"
+skinparam componentStyle uml2
+skinparam packageStyle rectangle
+skinparam linetype polyline
+skinparam shadowing false
+skinparam nodesep 45
+skinparam ranksep 55
+
+component "备份任务管理器\nBackupManager" as BackupManager
+
+package "backup_core 核心业务" as BackupCore {
+    component "备份恢复引擎\nBackupEngine" as BackupEngine
+    component "文件扫描器\nFileScanner" as FileScanner
+    component "备份清单\nBackupManifest" as Manifest
+    component "qbak 打包器\nBackupArchive" as BackupArchive
+    component "qbakz 分块压缩\nCompressionArchive" as CompressionArchive
+    component "压缩策略与工厂\nCompressionStrategy" as CompressionStrategy
+    component "qbakze 加密档案\nEncryptionArchive" as EncryptionArchive
+    component "加密策略与工厂\nEncryptionStrategy" as EncryptionStrategy
+    component "Windows 文件系统适配器\nWindowsLinkHelper / FileSystemUtils" as WindowsAdapter
+    component "共享数据类型\nBackupTypes / AutomationTypes" as SharedTypes
+}
+
+component "LZ4 静态库" as Lz4
+component "libsodium 静态库" as Sodium
+component "Windows 文件系统 API" as WindowsFileApi
+component "ShellExecute / UAC" as WindowsUac
+folder "源文件与恢复目录" as SourceStorage
+folder "备份存储\nbackup_* / qbak / qbakz / qbakze" as BackupStorage
+
+BackupManager --> BackupEngine : 启动工作线程
+
+BackupEngine --> FileScanner : 扫描与筛选
+BackupEngine --> Manifest : 保存、加载与完整性校验
+BackupEngine --> BackupArchive : qbak 打包 / 解包
+BackupEngine --> CompressionArchive : qbakz 压缩 / 解压
+BackupEngine --> EncryptionArchive : qbakze 加密 / 解密
+BackupEngine --> WindowsAdapter : 符号链接与硬链接
+BackupEngine ..> SharedTypes : 配置、条目与结果
+
+CompressionArchive --> CompressionStrategy : 按算法创建策略
+CompressionStrategy --> Lz4 : LZ4 实现
+EncryptionArchive --> EncryptionStrategy : 按算法创建 AEAD 策略
+EncryptionStrategy --> Sodium : Argon2id 与 AEAD
+
+WindowsAdapter --> WindowsFileApi : 文件和链接操作
+WindowsAdapter --> WindowsUac : 权限不足时提升
+FileScanner --> SourceStorage : 读取源目录
+BackupEngine --> SourceStorage : 复制源或写入恢复结果
+BackupEngine --> BackupStorage : 写入或读取备份集
+
+legend bottom
+  目录备份集 <-> qbak：打包与解包
+  qbak <-> qbakz：分块压缩与解压
+  qbakz <-> qbakze：认证加密与解密
+endlegend
+
+@enduml

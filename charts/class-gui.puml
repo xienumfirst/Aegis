@@ -1,0 +1,233 @@
+@startuml
+
+title Aegis GUI 类图
+
+!include class-style.puml
+
+left to right direction
+
+class QMainWindow <<Qt>>
+class QWidget <<Qt>>
+class QAbstractButton <<Qt>>
+
+package "GUI 模块" as GuiPackage {
+
+enum "MainWindow::ActiveTask" as ActiveTask {
+  None
+  Backup
+  Restore
+}
+
+class MainWindow {
+  +MainWindow(parent: QWidget* = nullptr)
+  +~MainWindow()
+  #closeEvent(event: QCloseEvent*): void
+  .. private slots ..
+  -selectBackupSourceFile(): void
+  -selectBackupSourceDir(): void
+  -selectBackupTargetDir(): void
+  -selectBackupSetDir(): void
+  -selectBackupPackageFile(): void
+  -selectRestoreTargetDir(): void
+  -startBackup(): void
+  -startRestore(): void
+  -handleTaskFinished(success: bool, message: QString): void
+  .. private helpers ..
+  -createBackupPage(): QWidget*
+  -createRestorePage(): QWidget*
+  -createLogPage(): QWidget*
+  -createSidebar(): QWidget*
+  -createHeader(): QWidget*
+  -setBusy(busy: bool): void
+  -appendLog(message: QString): void
+  -switchPage(index: int): void
+  -updateNavigation(index: int): void
+  -handleProgressChanged(percent: int): void
+  -updateDisplayedProgress(): void
+  -updatePipelineFromLog(message: QString): void
+  -updateStatusPill(task: ActiveTask, success: bool): void
+  -setupSystemTray(): void
+  -updateAutomaticStatus(taskId: QString, status: QString): void
+  .. service members ..
+  -backupManager_: BackupManager* = nullptr
+  -automaticBackupService_: AutomaticBackupService* = nullptr
+  .. navigation and status ..
+  -stackedWidget_: QStackedWidget* = nullptr
+  -backupNavButton_: QPushButton* = nullptr
+  -restoreNavButton_: QPushButton* = nullptr
+  -logNavButton_: QPushButton* = nullptr
+  -automationNavButton_: QPushButton* = nullptr
+  -primaryActionButton_: QPushButton* = nullptr
+  -statusPillLabel_: QLabel* = nullptr
+  -progressPercentLabel_: QLabel* = nullptr
+  .. backup controls ..
+  -backupSourceEdit_: QLineEdit* = nullptr
+  -backupTargetEdit_: QLineEdit* = nullptr
+  -backupOutputModeComboBox_: QComboBox* = nullptr
+  -compressionAlgorithmComboBox_: QComboBox* = nullptr
+  -encryptionAlgorithmComboBox_: QComboBox* = nullptr
+  -extensionFilterEdit_: QLineEdit* = nullptr
+  -nameFilterEdit_: QLineEdit* = nullptr
+  -minSizeSpinBox_: QSpinBox* = nullptr
+  -maxSizeSpinBox_: QSpinBox* = nullptr
+  .. restore and log controls ..
+  -backupSetEdit_: QLineEdit* = nullptr
+  -restoreTargetEdit_: QLineEdit* = nullptr
+  -overwriteCheckBox_: QCheckBox* = nullptr
+  -logText_: QTextEdit* = nullptr
+  -progressBar_: QProgressBar* = nullptr
+  -backupPipeline_: PipelineIndicator* = nullptr
+  -restorePipeline_: PipelineIndicator* = nullptr
+  -automationPage_: AutomationPage* = nullptr
+  -trayIcon_: QSystemTrayIcon* = nullptr
+  .. state ..
+  -activeTask_: ActiveTask = None
+  -lastTask_: ActiveTask = None
+  -backupProgress_: int = 0
+  -restoreProgress_: int = 0
+  -automaticProgress_: int = 0
+  -allowClose_: bool = false
+  -trayHintShown_: bool = false
+}
+
+class AutomationPage {
+  +AutomationPage(service: AutomaticBackupService*, parent: QWidget* = nullptr)
+  +showScheduledTab(): void
+  +showRealtimeTab(): void
+  --
+  -createScheduledTab(): QWidget*
+  -createRealtimeTab(): QWidget*
+  -refreshTaskLists(): void
+  -updateTaskMetadata(taskId: QString): void
+  -selectScheduledTask(taskId: QString): void
+  -selectRealtimeTask(taskId: QString): void
+  -loadScheduledTask(task: ScheduledBackupTask): void
+  -loadRealtimeTask(task: RealtimeBackupTask): void
+  -resetScheduledEditor(): void
+  -resetRealtimeEditor(): void
+  -saveScheduledEditor(): void
+  -saveRealtimeEditor(): void
+  -deleteScheduledTask(): void
+  -deleteRealtimeTask(): void
+  -setScheduledTaskEnabled(taskId: QString, enabled: bool): void
+  -setRealtimeTaskEnabled(taskId: QString, enabled: bool): void
+  -runScheduledTask(): void
+  -runRealtimeTask(): void
+  -updateScheduledControls(): void
+  -updateRealtimeControls(): void
+  -chooseDirectory(targetEdit: QLineEdit*, title: QString): void
+  -showError(message: QString): void
+  .. common member ..
+  -service_: AutomaticBackupService* = nullptr
+  -tabWidget_: QTabWidget* = nullptr
+  .. scheduled editor members ..
+  -scheduledList_: QListWidget* = nullptr
+  -scheduledNameEdit_: QLineEdit* = nullptr
+  -scheduledEnabledCheckBox_: QCheckBox* = nullptr
+  -scheduledSourceEdit_: QLineEdit* = nullptr
+  -scheduledTargetEdit_: QLineEdit* = nullptr
+  -scheduledOutputModeComboBox_: QComboBox* = nullptr
+  -scheduledCompressionComboBox_: QComboBox* = nullptr
+  -scheduleTypeComboBox_: QComboBox* = nullptr
+  -intervalMinutesSpinBox_: QSpinBox* = nullptr
+  -executionTimeEdit_: QTimeEdit* = nullptr
+  -weekdayCheckBoxes_: array<QCheckBox*, 7>
+  -scheduledRetentionSpinBox_: QSpinBox* = nullptr
+  -scheduledNextRunLabel_: QLabel* = nullptr
+  -scheduledStatusLabel_: QLabel* = nullptr
+  -scheduledDeleteButton_: QPushButton* = nullptr
+  -scheduledRunButton_: QPushButton* = nullptr
+  -editingScheduledId_: QString
+  .. realtime editor members ..
+  -realtimeList_: QListWidget* = nullptr
+  -realtimeNameEdit_: QLineEdit* = nullptr
+  -realtimeEnabledCheckBox_: QCheckBox* = nullptr
+  -realtimeSourceEdit_: QLineEdit* = nullptr
+  -realtimeTargetEdit_: QLineEdit* = nullptr
+  -realtimeOutputModeComboBox_: QComboBox* = nullptr
+  -realtimeCompressionComboBox_: QComboBox* = nullptr
+  -debounceSecondsSpinBox_: QSpinBox* = nullptr
+  -cooldownSecondsSpinBox_: QSpinBox* = nullptr
+  -realtimeRetentionSpinBox_: QSpinBox* = nullptr
+  -realtimeLastRunLabel_: QLabel* = nullptr
+  -realtimeStatusLabel_: QLabel* = nullptr
+  -realtimeDeleteButton_: QPushButton* = nullptr
+  -realtimeRunButton_: QPushButton* = nullptr
+  -editingRealtimeId_: QString
+}
+
+enum "PipelineIndicator::Direction" as PipelineDirection {
+  Forward
+  Reverse
+}
+
+class PipelineIndicator {
+  +PipelineIndicator(parent: QWidget* = nullptr)
+  +setStages(stages: QStringList): void
+  +setDirection(direction: Direction): void
+  +setStage(stageIndex: int): void
+  +advanceToStage(stageIndex: int): void
+  +reset(): void
+  #paintEvent(event: QPaintEvent*): void
+  #minimumSizeHint(): QSize
+  --
+  -drawStageIcon(painter: QPainter*, iconIndex: int, rect: QRectF, color: QColor): void
+  -stages_: QStringList
+  -direction_: Direction = Forward
+  -activeStage_: int = -1
+}
+
+class TaskToggleSwitch <<private implementation>> {
+  +TaskToggleSwitch(parent: QWidget* = nullptr)
+  #paintEvent(event: QPaintEvent*): void
+}
+
+class FileDialogHelper <<namespace>> {
+  {static} +selectExistingDirectory(parent: QWidget*, title: QString, initialPath: QString = {}): QString
+  {static} +selectExistingFile(parent: QWidget*, title: QString, filters: QStringList, initialPath: QString = {}): QString
+}
+
+class ThemeColors <<namespace>> {
+  {static} +BgCanvas: char*
+  {static} +BgSidebar: char*
+  {static} +BgPanel: char*
+  {static} +BgField: char*
+  {static} +BorderHairline: char*
+  {static} +BorderField: char*
+  {static} +TextPrimary: char*
+  {static} +TextSecondary: char*
+  {static} +TextMuted: char*
+  {static} +AccentTeal: char*
+  {static} +AccentTealForeground: char*
+  {static} +AccentAmber: char*
+  {static} +StateSuccess: char*
+  {static} +StateError: char*
+}
+
+}
+
+class BackupManager <<service reference>>
+class AutomaticBackupService <<service reference>>
+class "共享数据模型\nBackupConfig / RestoreConfig\nScheduledBackupTask / RealtimeBackupTask" as DataModel <<reference>>
+
+MainWindow --|> QMainWindow
+AutomationPage --|> QWidget
+PipelineIndicator --|> QWidget
+TaskToggleSwitch --|> QAbstractButton
+
+MainWindow *-- BackupManager
+MainWindow *-- AutomaticBackupService
+MainWindow *-- AutomationPage
+MainWindow *-- "2" PipelineIndicator
+MainWindow --> ActiveTask
+MainWindow ..> FileDialogHelper
+MainWindow ..> ThemeColors
+MainWindow ..> DataModel
+
+AutomationPage --> AutomaticBackupService : 非拥有服务指针
+AutomationPage ..> TaskToggleSwitch : 创建任务开关
+AutomationPage ..> FileDialogHelper
+AutomationPage ..> DataModel
+PipelineIndicator --> PipelineDirection
+
+@enduml

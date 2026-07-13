@@ -1,0 +1,113 @@
+@startuml
+
+title Aegis 基础服务类图
+
+!include class-style.puml
+
+left to right direction
+
+class QObject <<Qt>>
+class QThread <<Qt>>
+class QLockFile <<Qt>>
+
+package "backup::service" as ServicePackage {
+
+class BackupExecutionOptions <<struct>> {
+  +retentionRoot: QString
+  +maxRetainedVersions: int = 0
+  +retentionEnabled(): bool
+}
+
+enum "BackupManager::Operation" as ManagerOperation {
+  Backup
+  Restore
+}
+
+class BackupManager {
+  +BackupManager(parent: QObject* = nullptr)
+  +~BackupManager()
+  +isRunning(): bool
+  +startBackup(config: BackupConfig, requestId: QString = {}, options: BackupExecutionOptions = {}): bool
+  +startRestore(config: RestoreConfig, requestId: QString = {}): bool
+  .. signals ..
+  +progressChanged(requestId: QString, percent: int): void
+  +logMessage(requestId: QString, message: QString): void
+  +taskFinished(requestId: QString, success: bool, message: QString, outputPath: QString, warning: QString): void
+  +runningChanged(running: bool): void
+  --
+  -startTask(operation: Operation, backupConfig: BackupConfig, restoreConfig: RestoreConfig, requestId: QString, options: BackupExecutionOptions): bool
+  -workerThread_: QThread* = nullptr
+}
+
+class AutomationConfigStore {
+  +AutomationConfigStore(filePath: QString = {})
+  +filePath(): QString
+  +load(scheduled: QList<ScheduledBackupTask>*, realtime: QList<RealtimeBackupTask>*, error: QString*): bool
+  +save(scheduled: QList<ScheduledBackupTask>, realtime: QList<RealtimeBackupTask>, error: QString*): bool
+  --
+  -filePath_: QString
+}
+
+class BackupRetentionManager <<utility>> {
+  {static} +taskOutputRoot(targetRootDir: QString, taskId: QString): QString
+  {static} +isValidTaskId(taskId: QString): bool
+  {static} +cleanup(managedTaskRoot: QString, maxVersions: int, error: QString*): bool
+}
+
+class DirectoryChangeMonitor {
+  +DirectoryChangeMonitor(parent: QObject* = nullptr)
+  +~DirectoryChangeMonitor()
+  +start(rootPath: QString, error: QString*): bool
+  +stop(): void
+  +isRunning(): bool
+  +rootPath(): QString
+  .. signals ..
+  +sourceChanged(): void
+  +monitoringError(message: QString): void
+  --
+  -rootPath_: QString
+  -workerThread_: QThread* = nullptr
+  -stopEvent_: quintptr = 0
+}
+
+enum "SingleInstanceGuard::AcquireResult" as AcquireResult {
+  Acquired
+  AlreadyRunning
+  Error
+}
+
+class SingleInstanceGuard {
+  +SingleInstanceGuard(lockFilePath: QString = {})
+  +~SingleInstanceGuard()
+  +tryAcquire(error: QString*): AcquireResult
+  +lockFilePath(): QString
+  --
+  -lockFilePath_: QString
+  -lockFile_: unique_ptr<QLockFile>
+}
+
+}
+
+class "共享数据模型\nBackupConfig / RestoreConfig / 自动任务" as DataModel <<reference>>
+class "核心引擎\nBackupEngine" as Engine <<reference>>
+class "automation.json" as AutomationJson <<persistent file>>
+class "自动任务备份目录" as ManagedStorage <<storage>>
+
+BackupManager --|> QObject
+DirectoryChangeMonitor --|> QObject
+BackupManager *-- "0..1" QThread
+DirectoryChangeMonitor *-- "0..1" QThread
+SingleInstanceGuard *-- "1" QLockFile
+
+BackupManager --> ManagerOperation
+BackupManager ..> BackupExecutionOptions
+BackupManager ..> DataModel
+BackupManager ..> Engine : 工作线程创建并调用
+BackupManager ..> BackupRetentionManager
+
+AutomationConfigStore ..> DataModel
+AutomationConfigStore --> AutomationJson : 原子读写
+BackupRetentionManager --> ManagedStorage : 清理超额版本
+SingleInstanceGuard --> AcquireResult
+
+@enduml
