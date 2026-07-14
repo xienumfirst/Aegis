@@ -19,6 +19,60 @@ find_package(Qt6 REQUIRED COMPONENTS Core Widgets Test)
 
 add_subdirectory(third_party/libsodium_stable)
 
+# Aegis only uses libcurl for SMTP/SMTPS delivery.  Build a static Windows
+# library with Schannel so the application does not require OpenSSL or an
+# additional CA bundle at runtime.
+set(BUILD_CURL_EXE OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(CURL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+set(CURL_ENABLE_EXPORT_TARGET OFF CACHE BOOL "" FORCE)
+set(CURL_ENABLE_SSL ON CACHE BOOL "" FORCE)
+set(CURL_USE_SCHANNEL ON CACHE BOOL "" FORCE)
+set(CURL_DEFAULT_SSL_BACKEND "schannel" CACHE STRING "" FORCE)
+set(CURL_USE_OPENSSL OFF CACHE BOOL "" FORCE)
+set(CURL_ZLIB OFF CACHE BOOL "" FORCE)
+set(CURL_BROTLI OFF CACHE BOOL "" FORCE)
+set(CURL_ZSTD OFF CACHE BOOL "" FORCE)
+set(CURL_USE_LIBPSL OFF CACHE BOOL "" FORCE)
+set(CURL_USE_LIBSSH2 OFF CACHE BOOL "" FORCE)
+set(CURL_USE_LIBSSH OFF CACHE BOOL "" FORCE)
+set(CURL_USE_GSASL OFF CACHE BOOL "" FORCE)
+set(USE_LIBIDN2 OFF CACHE BOOL "" FORCE)
+set(USE_NGHTTP2 OFF CACHE BOOL "" FORCE)
+set(USE_NGTCP2 OFF CACHE BOOL "" FORCE)
+set(USE_QUICHE OFF CACHE BOOL "" FORCE)
+set(CURL_DISABLE_HTTP ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_DICT ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_FILE ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_FTP ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_GOPHER ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_IMAP ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_LDAP ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_LDAPS ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_MQTT ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_POP3 ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_RTSP ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_TELNET ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_TFTP ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_WEBSOCKETS ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_PROXY ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_NETRC ON CACHE BOOL "" FORCE)
+set(CURL_DISABLE_MIME ON CACHE BOOL "" FORCE)
+set(BUILD_LIBCURL_DOCS OFF CACHE BOOL "" FORCE)
+set(BUILD_MISC_DOCS OFF CACHE BOOL "" FORCE)
+set(ENABLE_CURL_MANUAL OFF CACHE BOOL "" FORCE)
+set(CMAKE_DISABLE_FIND_PACKAGE_Perl ON)
+add_subdirectory(third_party/libcurl)
+unset(CMAKE_DISABLE_FIND_PACKAGE_Perl)
+set_target_properties(libcurl_object libcurl_static PROPERTIES
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF
+)
+
 add_library(lz4 STATIC
     third_party/lz4/lz4.c
 )
@@ -56,6 +110,10 @@ set(BACKUP_CORE_SOURCES
     src/service/AutomationConfigStore.cpp
     src/service/BackupRetentionManager.h
     src/service/BackupRetentionManager.cpp
+    src/service/SmtpCredentialStore.h
+    src/service/SmtpCredentialStore.cpp
+    src/service/EmailNotificationService.h
+    src/service/EmailNotificationService.cpp
     src/service/AutomaticBackupService.h
     src/service/AutomaticBackupService.cpp
     src/service/SingleInstanceGuard.h
@@ -67,9 +125,9 @@ set(BACKUP_CORE_SOURCES
 add_library(backup_core STATIC ${BACKUP_CORE_SOURCES})
 target_include_directories(backup_core PUBLIC src)
 target_link_libraries(backup_core PUBLIC Qt6::Core)
-target_link_libraries(backup_core PRIVATE lz4 libsodium)
+target_link_libraries(backup_core PRIVATE lz4 libsodium CURL::libcurl)
 if(WIN32)
-    target_link_libraries(backup_core PUBLIC shell32)
+    target_link_libraries(backup_core PUBLIC shell32 advapi32)
 endif()
 
 set(APP_SOURCES
@@ -167,6 +225,19 @@ add_backup_test(backup_manager_tests tests/BackupManagerTest.cpp)
 add_backup_test(automatic_backup_service_tests tests/AutomaticBackupServiceTest.cpp)
 add_backup_test(single_instance_guard_tests tests/SingleInstanceGuardTest.cpp)
 add_backup_test(directory_change_monitor_tests tests/DirectoryChangeMonitorTest.cpp)
+add_backup_test(email_notification_service_tests tests/EmailNotificationServiceTest.cpp)
+
+# Manual SMTP diagnostic target. It is intentionally excluded from the normal
+# build and CTest because running it sends a real email.
+add_executable(smtp_manual_test EXCLUDE_FROM_ALL
+    tests/SmtpManualTest.cpp
+)
+target_link_libraries(smtp_manual_test PRIVATE CURL::libcurl)
+set_target_properties(smtp_manual_test PROPERTIES
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF
+)
 
 get_filename_component(CXX_RUNTIME_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 foreach(test_target IN LISTS BACKUP_TEST_TARGETS)
@@ -189,6 +260,7 @@ endfunction()
 
 apply_project_warnings(backup_core)
 apply_project_warnings(code)
+apply_project_warnings(smtp_manual_test)
 foreach(test_target IN LISTS BACKUP_TEST_TARGETS)
     apply_project_warnings(${test_target})
 endforeach()

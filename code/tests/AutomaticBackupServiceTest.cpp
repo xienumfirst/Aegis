@@ -111,10 +111,17 @@ void AutomaticBackupServiceTest::overdueScheduledTaskRunsOnceOnStartup()
     task.intervalMinutes = 60;
     task.nextRun = QDateTime::currentDateTime().addSecs(-60);
     task.maxVersions = 2;
+    task.emailNotification.enabled = true;
+    task.emailNotification.recipientAddress = QStringLiteral("receiver@example.com");
+    task.emailNotification.notifyOnSuccess = true;
+    task.emailNotification.notifyOnFailure = false;
 
     QString errorMessage;
     const QString taskId = service.saveScheduledTask(task, &errorMessage);
     QVERIFY2(!taskId.isEmpty(), qPrintable(errorMessage));
+    QSignalSpy notificationSpy(
+        &service,
+        &backup::AutomaticBackupService::scheduledEmailNotificationRequested);
     service.start();
 
     const QString managedRoot = backup::BackupRetentionManager::taskOutputRoot(targetDir, taskId);
@@ -130,6 +137,11 @@ void AutomaticBackupServiceTest::overdueScheduledTaskRunsOnceOnStartup()
     QCOMPARE(loadedTasks.size(), 1);
     QVERIFY(loadedTasks.constFirst().lastRun.isValid());
     QVERIFY(loadedTasks.constFirst().nextRun > QDateTime::currentDateTime());
+    QTRY_COMPARE_WITH_TIMEOUT(notificationSpy.count(), 1, 3000);
+    QCOMPARE(notificationSpy.constFirst().at(0).toString(), taskId);
+    QCOMPARE(notificationSpy.constFirst().at(1).toString(),
+             QStringLiteral("receiver@example.com"));
+    QCOMPARE(notificationSpy.constFirst().at(2).toBool(), true);
     service.stop();
 }
 

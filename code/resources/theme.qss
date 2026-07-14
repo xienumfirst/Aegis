@@ -353,16 +353,21 @@ QWidget#Root QScrollBar::sub-page:vertical {
 }
 
 QDialog#PasswordDialog,
+QDialog#EmailSettingsDialog,
 QMessageBox#ThemedMessageBox {
     background: #10151C;
 }
 
 QDialog#PasswordDialog QLabel,
+QDialog#EmailSettingsDialog QLabel,
 QMessageBox#ThemedMessageBox QLabel {
     color: #E7ECF2;
 }
 
-QDialog#PasswordDialog QLineEdit {
+QDialog#PasswordDialog QLineEdit,
+QDialog#EmailSettingsDialog QLineEdit,
+QDialog#EmailSettingsDialog QSpinBox,
+QDialog#EmailSettingsDialog QComboBox {
     background: #1E2733;
     border: 1px solid #2A3542;
     border-radius: 6px;
@@ -371,16 +376,21 @@ QDialog#PasswordDialog QLineEdit {
     min-height: 34px;
 }
 
-QDialog#PasswordDialog QLineEdit:focus {
+QDialog#PasswordDialog QLineEdit:focus,
+QDialog#EmailSettingsDialog QLineEdit:focus,
+QDialog#EmailSettingsDialog QSpinBox:focus,
+QDialog#EmailSettingsDialog QComboBox:focus {
     border-color: #3FCDB0;
 }
 
-QDialog#PasswordDialog QCheckBox {
+QDialog#PasswordDialog QCheckBox,
+QDialog#EmailSettingsDialog QCheckBox {
     color: #8C99A8;
     spacing: 8px;
 }
 
-QDialog#PasswordDialog QCheckBox::indicator {
+QDialog#PasswordDialog QCheckBox::indicator,
+QDialog#EmailSettingsDialog QCheckBox::indicator {
     width: 18px;
     height: 18px;
     border: 1px solid #3A4756;
@@ -388,13 +398,15 @@ QDialog#PasswordDialog QCheckBox::indicator {
     background: #1E2733;
 }
 
-QDialog#PasswordDialog QCheckBox::indicator:checked {
+QDialog#PasswordDialog QCheckBox::indicator:checked,
+QDialog#EmailSettingsDialog QCheckBox::indicator:checked {
     background: #3FCDB0;
     border-color: #3FCDB0;
     image: url(:/icons/check.svg);
 }
 
 QDialog#PasswordDialog QPushButton,
+QDialog#EmailSettingsDialog QPushButton,
 QMessageBox#ThemedMessageBox QPushButton {
     background: #1E2733;
     border: 1px solid #2A3542;
@@ -405,12 +417,14 @@ QMessageBox#ThemedMessageBox QPushButton {
 }
 
 QDialog#PasswordDialog QPushButton:hover,
+QDialog#EmailSettingsDialog QPushButton:hover,
 QMessageBox#ThemedMessageBox QPushButton:hover {
     background: #24303D;
     border-color: #3A4756;
 }
 
 QDialog#PasswordDialog QPushButton#DialogPrimaryButton,
+QDialog#EmailSettingsDialog QPushButton#AutomationPrimaryButton,
 QMessageBox#ThemedMessageBox QPushButton#DialogPrimaryButton {
     background: #3FCDB0;
     color: #04342C;

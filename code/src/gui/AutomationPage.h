@@ -51,6 +51,7 @@ private:
     void runRealtimeTask();
     void updateScheduledControls();
     void updateRealtimeControls();
+    void showEmailSettingsDialog();
     void chooseDirectory(QLineEdit *targetEdit, const QString &title);
     void showError(const QString &message);
 
@@ -69,6 +70,10 @@ private:
     QTimeEdit *executionTimeEdit_ = nullptr;
     std::array<QCheckBox *, 7> weekdayCheckBoxes_{};
     QSpinBox *scheduledRetentionSpinBox_ = nullptr;
+    QCheckBox *scheduledEmailEnabledCheckBox_ = nullptr;
+    QLineEdit *scheduledEmailRecipientEdit_ = nullptr;
+    QCheckBox *scheduledNotifySuccessCheckBox_ = nullptr;
+    QCheckBox *scheduledNotifyFailureCheckBox_ = nullptr;
     QLabel *scheduledNextRunLabel_ = nullptr;
     QLabel *scheduledStatusLabel_ = nullptr;
     QPushButton *scheduledDeleteButton_ = nullptr;

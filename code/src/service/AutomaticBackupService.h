@@ -4,6 +4,7 @@
 #include "service/AutomationConfigStore.h"
 
 #include <QHash>
+#include <QByteArray>
 #include <QObject>
 #include <QQueue>
 #include <QSet>
@@ -16,6 +17,7 @@ class QTimer;
 namespace backup {
 
 class BackupManager;
+class EmailNotificationService;
 
 class AutomaticBackupService : public QObject
 {
@@ -35,6 +37,8 @@ public:
     QList<RealtimeBackupTask> realtimeTasks() const;
     QString taskStatus(const QString &taskId) const;
     AutomaticTaskState taskState(const QString &taskId) const;
+    EmailServerSettings emailServerSettings() const;
+    bool hasStoredEmailPassword() const;
 
     QString saveScheduledTask(ScheduledBackupTask task, QString *errorMessage = nullptr);
     QString saveRealtimeTask(RealtimeBackupTask task, QString *errorMessage = nullptr);
@@ -42,6 +46,11 @@ public:
     bool removeRealtimeTask(const QString &taskId, QString *errorMessage = nullptr);
     bool runScheduledNow(const QString &taskId, QString *errorMessage = nullptr);
     bool runRealtimeNow(const QString &taskId, QString *errorMessage = nullptr);
+    bool saveEmailServerSettings(const EmailServerSettings &settings,
+                                 const QByteArray &password,
+                                 QString *errorMessage = nullptr);
+    bool sendTestEmail(const QString &recipientAddress,
+                       QString *errorMessage = nullptr);
 
     static QDateTime calculateNextRun(const ScheduledBackupTask &task,
                                       const QDateTime &after);
@@ -51,6 +60,11 @@ signals:
     void jobStatusChanged(const QString &taskId, const QString &status);
     void jobProgressChanged(const QString &taskId, int percent);
     void logMessage(const QString &message);
+    void emailSettingsChanged();
+    void testEmailFinished(bool success, const QString &message);
+    void scheduledEmailNotificationRequested(const QString &taskId,
+                                             const QString &recipientAddress,
+                                             bool backupSucceeded);
 
 private:
     enum class JobKind
@@ -68,6 +82,7 @@ private:
         QString requestId;
         BackupConfig config;
         int maxVersions = 10;
+        EmailNotificationOptions emailNotification;
     };
 
     struct RealtimeWatchState;
@@ -111,6 +126,11 @@ private:
                                const QString &postProcessingWarning);
     void handleManagerRunningChanged(bool running);
     void updateTaskAfterRun(const PendingJob &job, bool success, const QString &status);
+    void sendScheduledEmailNotification(const PendingJob &job,
+                                        bool success,
+                                        const QString &message,
+                                        const QString &outputPath,
+                                        const QString &postProcessingWarning);
     void setTaskStatus(JobKind kind,
                        const QString &taskId,
                        AutomaticTaskState state,
@@ -127,6 +147,8 @@ private:
     QList<RealtimeBackupTask> realtimeTasks_;
     QTimer *scheduleTimer_ = nullptr;
     QTimer *watcherHealthTimer_ = nullptr;
+    EmailNotificationService *emailNotificationService_ = nullptr;
+    EmailServerSettings emailServerSettings_;
     QHash<QString, RealtimeWatchState *> realtimeWatchers_;
     QHash<QString, QTimer *> retryTimers_;
     QQueue<PendingJob> pendingJobs_;

@@ -15,9 +15,11 @@ public:
     QString filePath() const;
     bool load(QList<ScheduledBackupTask> *scheduledTasks,
               QList<RealtimeBackupTask> *realtimeTasks,
+              EmailServerSettings *emailSettings,
               QString *errorMessage = nullptr) const;
     bool save(const QList<ScheduledBackupTask> &scheduledTasks,
               const QList<RealtimeBackupTask> &realtimeTasks,
+              const EmailServerSettings &emailSettings,
               QString *errorMessage = nullptr) const;
 
 private:

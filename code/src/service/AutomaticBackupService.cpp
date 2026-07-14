@@ -4,12 +4,14 @@
 #include "service/BackupManager.h"
 #include "service/BackupRetentionManager.h"
 #include "service/DirectoryChangeMonitor.h"
+#include "service/EmailNotificationService.h"
 
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QStringList>
 #include <QTimer>
 #include <QTimeZone>
 #include <QUuid>
@@ -106,13 +108,31 @@ AutomaticBackupService::AutomaticBackupService(BackupManager *backupManager,
       backupManager_(backupManager),
       configStore_(std::move(configFilePath)),
       scheduleTimer_(new QTimer(this)),
-      watcherHealthTimer_(new QTimer(this))
+      watcherHealthTimer_(new QTimer(this)),
+      emailNotificationService_(new EmailNotificationService(this))
 {
     scheduleTimer_->setInterval(kScheduleCheckIntervalMs);
     watcherHealthTimer_->setInterval(kWatcherHealthIntervalMs);
     connect(scheduleTimer_, &QTimer::timeout, this, &AutomaticBackupService::evaluateSchedules);
     connect(watcherHealthTimer_, &QTimer::timeout,
             this, &AutomaticBackupService::refreshRealtimeWatchers);
+    connect(emailNotificationService_, &EmailNotificationService::deliveryFinished,
+            this,
+            [this](const QString &requestId,
+                   const QString &taskId,
+                   bool success,
+                   const QString &message) {
+                if (requestId.startsWith(QStringLiteral("email:test:"))) {
+                    emit logMessage(QStringLiteral("[邮件通知] 测试邮件：%1").arg(message));
+                    emit testEmailFinished(success, message);
+                    return;
+                }
+                const QString taskName = findScheduledTask(taskId) != nullptr
+                                             ? findScheduledTask(taskId)->name
+                                             : taskId;
+                emit logMessage(QStringLiteral("[邮件通知] 定时任务“%1”：%2")
+                                    .arg(taskName, message));
+            });
 
     if (backupManager_ != nullptr) {
         managerRunning_ = backupManager_->isRunning();
@@ -142,13 +162,18 @@ void AutomaticBackupService::start()
     started_ = true;
 
     QString errorMessage;
-    if (!configStore_.load(&scheduledTasks_, &realtimeTasks_, &errorMessage)) {
+    if (!configStore_.load(&scheduledTasks_,
+                           &realtimeTasks_,
+                           &emailServerSettings_,
+                           &errorMessage)) {
         emit logMessage(QStringLiteral("自动备份配置加载失败：%1").arg(errorMessage));
         scheduledTasks_.clear();
         realtimeTasks_.clear();
+        emailServerSettings_ = {};
     } else {
         normalizeLoadedTasks();
     }
+    emailNotificationService_->setServerSettings(emailServerSettings_);
     scheduleTimer_->start();
     watcherHealthTimer_->start();
     refreshRealtimeWatchers();
@@ -209,6 +234,16 @@ QString AutomaticBackupService::taskStatus(const QString &taskId) const
 AutomaticTaskState AutomaticBackupService::taskState(const QString &taskId) const
 {
     return taskStates_.value(taskId, AutomaticTaskState::Failed);
+}
+
+EmailServerSettings AutomaticBackupService::emailServerSettings() const
+{
+    return emailServerSettings_;
+}
+
+bool AutomaticBackupService::hasStoredEmailPassword() const
+{
+    return emailNotificationService_->hasStoredPassword();
 }
 
 QString AutomaticBackupService::saveScheduledTask(ScheduledBackupTask task, QString *errorMessage)
@@ -405,6 +440,64 @@ bool AutomaticBackupService::runRealtimeNow(const QString &taskId, QString *erro
     return true;
 }
 
+bool AutomaticBackupService::saveEmailServerSettings(const EmailServerSettings &settings,
+                                                      const QByteArray &password,
+                                                      QString *errorMessage)
+{
+    if (!EmailNotificationService::validateServerSettings(settings, errorMessage)) {
+        return false;
+    }
+    const bool accountChanged = settings.host.trimmed().compare(
+                                    emailServerSettings_.host.trimmed(),
+                                    Qt::CaseInsensitive) != 0
+                                || settings.username.trimmed()
+                                       != emailServerSettings_.username.trimmed();
+    if (password.isEmpty()
+        && (!emailNotificationService_->hasStoredPassword() || accountChanged)) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("首次配置或更换 SMTP 账号时必须填写授权码。");
+        }
+        return false;
+    }
+
+    const EmailServerSettings previousSettings = emailServerSettings_;
+    emailServerSettings_ = settings;
+    emailNotificationService_->setServerSettings(settings);
+    if (!persist(errorMessage)) {
+        emailServerSettings_ = previousSettings;
+        emailNotificationService_->setServerSettings(previousSettings);
+        return false;
+    }
+    if (!password.isEmpty()
+        && !emailNotificationService_->savePassword(password, errorMessage)) {
+        emailServerSettings_ = previousSettings;
+        emailNotificationService_->setServerSettings(previousSettings);
+        QString rollbackError;
+        if (!persist(&rollbackError) && errorMessage != nullptr) {
+            *errorMessage += QStringLiteral("；同时回滚 SMTP 配置失败：%1").arg(rollbackError);
+        }
+        return false;
+    }
+    emit emailSettingsChanged();
+    return true;
+}
+
+bool AutomaticBackupService::sendTestEmail(const QString &recipientAddress,
+                                           QString *errorMessage)
+{
+    EmailDeliveryRequest request;
+    request.requestId = QStringLiteral("email:test:%1").arg(newTaskId());
+    request.recipientAddress = recipientAddress.trimmed();
+    request.subject = QStringLiteral("Aegis 邮件通知测试");
+    request.body = QStringLiteral(
+        "这是一封来自 Aegis 数据备份系统的测试邮件。\n\n"
+        "收到此邮件表示 SMTP 服务器、TLS 连接、账号授权和收件地址均可正常工作。\n"
+        "发送时间：%1")
+                       .arg(QDateTime::currentDateTime().toString(
+                           QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+    return emailNotificationService_->send(request, errorMessage);
+}
+
 QDateTime AutomaticBackupService::calculateNextRun(const ScheduledBackupTask &task,
                                                    const QDateTime &after)
 {
@@ -443,7 +536,10 @@ QDateTime AutomaticBackupService::calculateNextRun(const ScheduledBackupTask &ta
 
 bool AutomaticBackupService::persist(QString *errorMessage)
 {
-    return configStore_.save(scheduledTasks_, realtimeTasks_, errorMessage);
+    return configStore_.save(scheduledTasks_,
+                             realtimeTasks_,
+                             emailServerSettings_,
+                             errorMessage);
 }
 
 bool AutomaticBackupService::validateTaskDefinition(const QString &taskId,
@@ -523,6 +619,22 @@ bool AutomaticBackupService::validateScheduledDefinition(const ScheduledBackupTa
                })) {
             if (errorMessage != nullptr) {
                 *errorMessage = QStringLiteral("每周任务必须选择至少一个有效星期。");
+            }
+            return false;
+        }
+    }
+    if (task.emailNotification.enabled) {
+        if (!EmailNotificationService::validateEmailAddress(
+                task.emailNotification.recipientAddress)) {
+            if (errorMessage != nullptr) {
+                *errorMessage = QStringLiteral("邮件通知的收件邮箱格式无效。");
+            }
+            return false;
+        }
+        if (!task.emailNotification.notifyOnSuccess
+            && !task.emailNotification.notifyOnFailure) {
+            if (errorMessage != nullptr) {
+                *errorMessage = QStringLiteral("邮件通知至少需要选择成功或失败中的一种情况。");
             }
             return false;
         }
@@ -968,6 +1080,7 @@ bool AutomaticBackupService::enqueueScheduledTask(const ScheduledBackupTask &tas
     job.requestId = QStringLiteral("auto:scheduled:%1:%2").arg(task.id, newTaskId());
     job.config = task.backupConfig;
     job.maxVersions = task.maxVersions;
+    job.emailNotification = task.emailNotification;
     return enqueueJob(std::move(job));
 }
 
@@ -1097,6 +1210,13 @@ void AutomaticBackupService::handleManagerFinished(const QString &requestId,
         clearRealtimeRetry(completedJob.taskId);
     }
     updateTaskAfterRun(completedJob, success, status);
+    if (completedJob.kind == JobKind::Scheduled) {
+        sendScheduledEmailNotification(completedJob,
+                                       success,
+                                       message,
+                                       outputPath,
+                                       postProcessingWarning);
+    }
     if (!success && completedJob.kind == JobKind::Realtime) {
         scheduleRealtimeRetry(completedJob.taskId, status);
     }
@@ -1156,6 +1276,63 @@ void AutomaticBackupService::updateTaskAfterRun(const PendingJob &job,
                   success ? AutomaticTaskState::Succeeded
                           : AutomaticTaskState::Failed,
                   status);
+}
+
+void AutomaticBackupService::sendScheduledEmailNotification(
+    const PendingJob &job,
+    bool success,
+    const QString &message,
+    const QString &outputPath,
+    const QString &postProcessingWarning)
+{
+    const EmailNotificationOptions &options = job.emailNotification;
+    if (!options.enabled
+        || (success && !options.notifyOnSuccess)
+        || (!success && !options.notifyOnFailure)) {
+        return;
+    }
+
+    EmailDeliveryRequest request;
+    request.requestId = QStringLiteral("email:scheduled:%1:%2")
+                            .arg(job.taskId, newTaskId());
+    request.taskId = job.taskId;
+    request.recipientAddress = options.recipientAddress;
+    const QString resultText = success ? QStringLiteral("成功") : QStringLiteral("失败");
+    request.subject = QStringLiteral("[Aegis] 定时备份%1：%2")
+                          .arg(resultText, job.taskName);
+
+    QStringList lines{
+        QStringLiteral("Aegis 定时备份任务执行结果"),
+        QString(),
+        QStringLiteral("任务名称：%1").arg(job.taskName),
+        QStringLiteral("执行结果：%1").arg(resultText),
+        QStringLiteral("执行时间：%1").arg(
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))),
+        QStringLiteral("备份源：%1").arg(job.config.sourcePath)
+    };
+    if (!outputPath.isEmpty()) {
+        lines.append(QStringLiteral("输出位置：%1").arg(outputPath));
+    }
+    if (!message.isEmpty()) {
+        lines.append(QStringLiteral("任务信息：%1").arg(message));
+    }
+    if (!postProcessingWarning.isEmpty()) {
+        lines.append(QStringLiteral("清理警告：%1").arg(postProcessingWarning));
+    }
+    request.body = lines.join('\n');
+
+    emit scheduledEmailNotificationRequested(job.taskId,
+                                             options.recipientAddress,
+                                             success);
+
+    QString errorMessage;
+    if (!emailNotificationService_->send(request, &errorMessage)) {
+        emit logMessage(QStringLiteral("[邮件通知] 定时任务“%1”未能发送通知：%2")
+                            .arg(job.taskName, errorMessage));
+    } else {
+        emit logMessage(QStringLiteral("[邮件通知] 已为定时任务“%1”提交发送请求。")
+                            .arg(job.taskName));
+    }
 }
 
 void AutomaticBackupService::setTaskStatus(JobKind kind,

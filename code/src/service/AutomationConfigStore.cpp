@@ -14,7 +14,8 @@
 namespace backup {
 namespace {
 
-constexpr int kConfigVersion = 1;
+constexpr int kConfigVersion = 2;
+constexpr int kOldestSupportedConfigVersion = 1;
 
 QJsonObject filterToJson(const FilterConfig &filter)
 {
@@ -87,6 +88,51 @@ QDateTime dateTimeFromJson(const QJsonValue &value)
     return QDateTime::fromString(value.toString(), Qt::ISODateWithMs);
 }
 
+QJsonObject emailSettingsToJson(const EmailServerSettings &settings)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("host"), settings.host);
+    object.insert(QStringLiteral("port"), static_cast<int>(settings.port));
+    object.insert(QStringLiteral("securityMode"), static_cast<int>(settings.securityMode));
+    object.insert(QStringLiteral("username"), settings.username);
+    object.insert(QStringLiteral("senderAddress"), settings.senderAddress);
+    return object;
+}
+
+EmailServerSettings emailSettingsFromJson(const QJsonObject &object)
+{
+    EmailServerSettings settings;
+    settings.host = object.value(QStringLiteral("host")).toString();
+    const int port = object.value(QStringLiteral("port")).toInt(465);
+    settings.port = port >= 1 && port <= 65535 ? static_cast<quint16>(port) : 465;
+    settings.securityMode = static_cast<SmtpSecurityMode>(
+        object.value(QStringLiteral("securityMode")).toInt(
+            static_cast<int>(SmtpSecurityMode::ImplicitTls)));
+    settings.username = object.value(QStringLiteral("username")).toString();
+    settings.senderAddress = object.value(QStringLiteral("senderAddress")).toString();
+    return settings;
+}
+
+QJsonObject emailNotificationToJson(const EmailNotificationOptions &options)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("enabled"), options.enabled);
+    object.insert(QStringLiteral("recipientAddress"), options.recipientAddress);
+    object.insert(QStringLiteral("notifyOnSuccess"), options.notifyOnSuccess);
+    object.insert(QStringLiteral("notifyOnFailure"), options.notifyOnFailure);
+    return object;
+}
+
+EmailNotificationOptions emailNotificationFromJson(const QJsonObject &object)
+{
+    EmailNotificationOptions options;
+    options.enabled = object.value(QStringLiteral("enabled")).toBool(false);
+    options.recipientAddress = object.value(QStringLiteral("recipientAddress")).toString();
+    options.notifyOnSuccess = object.value(QStringLiteral("notifyOnSuccess")).toBool(true);
+    options.notifyOnFailure = object.value(QStringLiteral("notifyOnFailure")).toBool(true);
+    return options;
+}
+
 QJsonObject scheduledTaskToJson(const ScheduledBackupTask &task)
 {
     QJsonArray weekdays;
@@ -107,6 +153,8 @@ QJsonObject scheduledTaskToJson(const ScheduledBackupTask &task)
     object.insert(QStringLiteral("lastRun"), dateTimeToJson(task.lastRun));
     object.insert(QStringLiteral("nextRun"), dateTimeToJson(task.nextRun));
     object.insert(QStringLiteral("lastStatus"), task.lastStatus);
+    object.insert(QStringLiteral("emailNotification"),
+                  emailNotificationToJson(task.emailNotification));
     return object;
 }
 
@@ -133,6 +181,8 @@ ScheduledBackupTask scheduledTaskFromJson(const QJsonObject &object)
     task.lastRun = dateTimeFromJson(object.value(QStringLiteral("lastRun")));
     task.nextRun = dateTimeFromJson(object.value(QStringLiteral("nextRun")));
     task.lastStatus = object.value(QStringLiteral("lastStatus")).toString();
+    task.emailNotification = emailNotificationFromJson(
+        object.value(QStringLiteral("emailNotification")).toObject());
     return task;
 }
 
@@ -189,10 +239,11 @@ QString AutomationConfigStore::filePath() const
 }
 
 bool AutomationConfigStore::load(QList<ScheduledBackupTask> *scheduledTasks,
-                                 QList<RealtimeBackupTask> *realtimeTasks,
-                                 QString *errorMessage) const
+                                  QList<RealtimeBackupTask> *realtimeTasks,
+                                  EmailServerSettings *emailSettings,
+                                  QString *errorMessage) const
 {
-    if (scheduledTasks == nullptr || realtimeTasks == nullptr) {
+    if (scheduledTasks == nullptr || realtimeTasks == nullptr || emailSettings == nullptr) {
         if (errorMessage != nullptr) {
             *errorMessage = QStringLiteral("自动备份配置输出参数无效。");
         }
@@ -201,6 +252,7 @@ bool AutomationConfigStore::load(QList<ScheduledBackupTask> *scheduledTasks,
 
     scheduledTasks->clear();
     realtimeTasks->clear();
+    *emailSettings = {};
     QFile file(filePath_);
     if (!file.exists()) {
         return true;
@@ -222,11 +274,17 @@ bool AutomationConfigStore::load(QList<ScheduledBackupTask> *scheduledTasks,
     }
 
     const QJsonObject root = document.object();
-    if (root.value(QStringLiteral("version")).toInt() != kConfigVersion) {
+    const int version = root.value(QStringLiteral("version")).toInt();
+    if (version < kOldestSupportedConfigVersion || version > kConfigVersion) {
         if (errorMessage != nullptr) {
             *errorMessage = QStringLiteral("不支持的自动备份配置版本。");
         }
         return false;
+    }
+
+    if (version >= 2) {
+        *emailSettings = emailSettingsFromJson(
+            root.value(QStringLiteral("emailSettings")).toObject());
     }
 
     for (const QJsonValue &value : root.value(QStringLiteral("scheduledTasks")).toArray()) {
@@ -243,8 +301,9 @@ bool AutomationConfigStore::load(QList<ScheduledBackupTask> *scheduledTasks,
 }
 
 bool AutomationConfigStore::save(const QList<ScheduledBackupTask> &scheduledTasks,
-                                 const QList<RealtimeBackupTask> &realtimeTasks,
-                                 QString *errorMessage) const
+                                  const QList<RealtimeBackupTask> &realtimeTasks,
+                                  const EmailServerSettings &emailSettings,
+                                  QString *errorMessage) const
 {
     const QFileInfo fileInfo(filePath_);
     if (!QDir().mkpath(fileInfo.absolutePath())) {
@@ -267,6 +326,7 @@ bool AutomationConfigStore::save(const QList<ScheduledBackupTask> &scheduledTask
     root.insert(QStringLiteral("version"), kConfigVersion);
     root.insert(QStringLiteral("scheduledTasks"), scheduledArray);
     root.insert(QStringLiteral("realtimeTasks"), realtimeArray);
+    root.insert(QStringLiteral("emailSettings"), emailSettingsToJson(emailSettings));
 
     const QByteArray data = QJsonDocument(root).toJson(QJsonDocument::Indented);
     QSaveFile file(filePath_);

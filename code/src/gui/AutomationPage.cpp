@@ -6,6 +6,7 @@
 #include "service/AutomaticBackupService.h"
 
 #include <QAbstractButton>
+#include <QByteArray>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -152,7 +153,11 @@ QString scheduledSummary(const backup::ScheduledBackupTask &task)
     const QString nextRun = task.nextRun.isValid()
                                 ? task.nextRun.toString(QStringLiteral("MM-dd HH:mm"))
                                 : QStringLiteral("--");
-    return recurrence + QStringLiteral(" · 下次 %1").arg(nextRun);
+    return recurrence + QStringLiteral(" · 下次 %1%2")
+                            .arg(nextRun,
+                                 task.emailNotification.enabled
+                                     ? QStringLiteral(" · 邮件通知")
+                                     : QString());
 }
 
 QString realtimeSummary(const backup::RealtimeBackupTask &task, const QString &status)
@@ -418,6 +423,34 @@ QWidget *AutomationPage::createScheduledTab()
     scheduledRetentionSpinBox_->setSuffix(QStringLiteral(" 个版本"));
     form->addRow(QStringLiteral("保留"), scheduledRetentionSpinBox_);
 
+    auto *emailRow = new QWidget(editor);
+    auto *emailLayout = new QHBoxLayout(emailRow);
+    emailLayout->setContentsMargins(0, 0, 0, 0);
+    emailLayout->setSpacing(10);
+    scheduledEmailEnabledCheckBox_ = new QCheckBox(QStringLiteral("启用"), emailRow);
+    scheduledEmailRecipientEdit_ = new QLineEdit(emailRow);
+    scheduledEmailRecipientEdit_->setPlaceholderText(QStringLiteral("接收备份结果的邮箱"));
+    auto *emailSettingsButton = createButton(QStringLiteral("SMTP 设置"), emailRow);
+    emailLayout->addWidget(scheduledEmailEnabledCheckBox_);
+    emailLayout->addWidget(scheduledEmailRecipientEdit_, 1);
+    emailLayout->addWidget(emailSettingsButton);
+    form->addRow(QStringLiteral("邮件通知"), emailRow);
+
+    auto *notificationConditionRow = new QWidget(editor);
+    auto *notificationConditionLayout = new QHBoxLayout(notificationConditionRow);
+    notificationConditionLayout->setContentsMargins(0, 0, 0, 0);
+    notificationConditionLayout->setSpacing(18);
+    scheduledNotifySuccessCheckBox_ = new QCheckBox(QStringLiteral("备份成功时"),
+                                                    notificationConditionRow);
+    scheduledNotifyFailureCheckBox_ = new QCheckBox(QStringLiteral("备份失败时"),
+                                                    notificationConditionRow);
+    scheduledNotifySuccessCheckBox_->setChecked(true);
+    scheduledNotifyFailureCheckBox_->setChecked(true);
+    notificationConditionLayout->addWidget(scheduledNotifySuccessCheckBox_);
+    notificationConditionLayout->addWidget(scheduledNotifyFailureCheckBox_);
+    notificationConditionLayout->addStretch();
+    form->addRow(QStringLiteral("通知条件"), notificationConditionRow);
+
     scheduledNextRunLabel_ = new QLabel(QStringLiteral("--"), editor);
     scheduledNextRunLabel_->setObjectName(QStringLiteral("AutomationMeta"));
     scheduledStatusLabel_ = new QLabel(QStringLiteral("未保存"), editor);
@@ -459,6 +492,10 @@ QWidget *AutomationPage::createScheduledTab()
             this, &AutomationPage::updateScheduledControls);
     connect(scheduledOutputModeComboBox_, &QComboBox::currentIndexChanged,
             this, &AutomationPage::updateScheduledControls);
+    connect(scheduledEmailEnabledCheckBox_, &QCheckBox::toggled,
+            this, &AutomationPage::updateScheduledControls);
+    connect(emailSettingsButton, &QPushButton::clicked,
+            this, &AutomationPage::showEmailSettingsDialog);
     return tab;
 }
 
@@ -725,6 +762,10 @@ void AutomationPage::loadScheduledTask(const backup::ScheduledBackupTask &task)
         weekdayCheckBoxes_[index]->setChecked(task.weekdays.contains(static_cast<int>(index) + 1));
     }
     scheduledRetentionSpinBox_->setValue(task.maxVersions);
+    scheduledEmailEnabledCheckBox_->setChecked(task.emailNotification.enabled);
+    scheduledEmailRecipientEdit_->setText(task.emailNotification.recipientAddress);
+    scheduledNotifySuccessCheckBox_->setChecked(task.emailNotification.notifyOnSuccess);
+    scheduledNotifyFailureCheckBox_->setChecked(task.emailNotification.notifyOnFailure);
     scheduledNextRunLabel_->setText(displayDateTime(task.nextRun));
     scheduledStatusLabel_->setText(service_->taskStatus(task.id));
     scheduledDeleteButton_->setEnabled(true);
@@ -771,6 +812,10 @@ void AutomationPage::resetScheduledEditor()
     }
     weekdayCheckBoxes_.front()->setChecked(true);
     scheduledRetentionSpinBox_->setValue(10);
+    scheduledEmailEnabledCheckBox_->setChecked(false);
+    scheduledEmailRecipientEdit_->clear();
+    scheduledNotifySuccessCheckBox_->setChecked(true);
+    scheduledNotifyFailureCheckBox_->setChecked(true);
     scheduledNextRunLabel_->setText(QStringLiteral("保存后计算"));
     scheduledStatusLabel_->setText(QStringLiteral("未保存"));
     scheduledDeleteButton_->setEnabled(false);
@@ -819,6 +864,10 @@ void AutomationPage::saveScheduledEditor()
         }
     }
     task.maxVersions = scheduledRetentionSpinBox_->value();
+    task.emailNotification.enabled = scheduledEmailEnabledCheckBox_->isChecked();
+    task.emailNotification.recipientAddress = scheduledEmailRecipientEdit_->text().trimmed();
+    task.emailNotification.notifyOnSuccess = scheduledNotifySuccessCheckBox_->isChecked();
+    task.emailNotification.notifyOnFailure = scheduledNotifyFailureCheckBox_->isChecked();
 
     QString errorMessage;
     const QString taskId = service_->saveScheduledTask(task, &errorMessage);
@@ -961,6 +1010,177 @@ void AutomationPage::updateScheduledControls()
         scheduledOutputModeComboBox_->currentData().toInt());
     scheduledCompressionComboBox_->setEnabled(
         outputMode == backup::BackupConfig::OutputMode::CompressedPackage);
+    const bool emailEnabled = scheduledEmailEnabledCheckBox_->isChecked();
+    scheduledEmailRecipientEdit_->setEnabled(emailEnabled);
+    scheduledNotifySuccessCheckBox_->setEnabled(emailEnabled);
+    scheduledNotifyFailureCheckBox_->setEnabled(emailEnabled);
+}
+
+void AutomationPage::showEmailSettingsDialog()
+{
+    if (service_ == nullptr) {
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("EmailSettingsDialog"));
+    dialog.setWindowTitle(QStringLiteral("SMTP 邮件通知设置"));
+    dialog.setModal(true);
+    dialog.setMinimumWidth(540);
+
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(22, 20, 22, 20);
+    layout->setSpacing(14);
+    auto *form = new QFormLayout();
+    form->setHorizontalSpacing(16);
+    form->setVerticalSpacing(10);
+
+    const backup::EmailServerSettings current = service_->emailServerSettings();
+    auto *hostEdit = new QLineEdit(current.host, &dialog);
+    hostEdit->setPlaceholderText(QStringLiteral("例如 smtp.qq.com"));
+    auto *portSpinBox = new QSpinBox(&dialog);
+    portSpinBox->setRange(1, 65535);
+    portSpinBox->setValue(current.port);
+    auto *securityComboBox = new QComboBox(&dialog);
+    securityComboBox->addItem(QStringLiteral("SSL/TLS（通常使用 465）"),
+                              static_cast<int>(backup::SmtpSecurityMode::ImplicitTls));
+    securityComboBox->addItem(QStringLiteral("STARTTLS（通常使用 587）"),
+                              static_cast<int>(backup::SmtpSecurityMode::StartTls));
+    securityComboBox->setCurrentIndex(comboIndexForData(
+        securityComboBox, static_cast<int>(current.securityMode)));
+    auto *usernameEdit = new QLineEdit(current.username, &dialog);
+    usernameEdit->setPlaceholderText(QStringLiteral("SMTP 登录账号，通常为完整邮箱"));
+    auto *senderEdit = new QLineEdit(current.senderAddress, &dialog);
+    senderEdit->setPlaceholderText(QStringLiteral("邮件中显示的发件邮箱"));
+    auto *passwordEdit = new QLineEdit(&dialog);
+    passwordEdit->setEchoMode(QLineEdit::Password);
+    passwordEdit->setPlaceholderText(
+        service_->hasStoredEmailPassword()
+            ? QStringLiteral("已安全保存；留空表示不修改")
+            : QStringLiteral("邮箱服务商提供的客户端授权码"));
+    auto *showPasswordCheckBox = new QCheckBox(QStringLiteral("显示授权码"), &dialog);
+    auto *testRecipientEdit = new QLineEdit(&dialog);
+    testRecipientEdit->setPlaceholderText(QStringLiteral("测试邮件收件地址"));
+
+    form->addRow(QStringLiteral("SMTP 服务器"), hostEdit);
+    form->addRow(QStringLiteral("端口"), portSpinBox);
+    form->addRow(QStringLiteral("连接安全"), securityComboBox);
+    form->addRow(QStringLiteral("登录账号"), usernameEdit);
+    form->addRow(QStringLiteral("发件邮箱"), senderEdit);
+    form->addRow(QStringLiteral("授权码"), passwordEdit);
+    form->addRow(QString(), showPasswordCheckBox);
+    form->addRow(QStringLiteral("测试收件人"), testRecipientEdit);
+    layout->addLayout(form);
+
+    auto *hint = new QLabel(
+        QStringLiteral("授权码保存在当前 Windows 用户的凭据管理器中，不写入 automation.json。"),
+        &dialog);
+    hint->setObjectName(QStringLiteral("HintLabel"));
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+
+    auto *actions = new QHBoxLayout();
+    auto *testButton = createButton(QStringLiteral("发送测试邮件"), &dialog);
+    auto *cancelButton = createButton(QStringLiteral("取消"), &dialog);
+    auto *saveButton = createButton(QStringLiteral("保存设置"), &dialog, true);
+    actions->addWidget(testButton);
+    actions->addStretch();
+    actions->addWidget(cancelButton);
+    actions->addWidget(saveButton);
+    layout->addLayout(actions);
+
+    connect(showPasswordCheckBox, &QCheckBox::toggled,
+            passwordEdit, [passwordEdit](bool visible) {
+                passwordEdit->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+            });
+    connect(cancelButton, &QPushButton::clicked, &dialog, &QDialog::reject);
+
+    const auto showDialogError = [&dialog](const QString &message) {
+        QMessageBox messageBox(QMessageBox::Warning,
+                               QStringLiteral("SMTP 邮件通知"),
+                               message,
+                               QMessageBox::Ok,
+                               &dialog);
+        messageBox.setObjectName(QStringLiteral("ThemedMessageBox"));
+        if (QPushButton *button = qobject_cast<QPushButton *>(
+                messageBox.button(QMessageBox::Ok))) {
+            button->setObjectName(QStringLiteral("DialogPrimaryButton"));
+        }
+        messageBox.exec();
+    };
+
+    const auto saveSettings = [this,
+                               hostEdit,
+                               portSpinBox,
+                               securityComboBox,
+                               usernameEdit,
+                               senderEdit,
+                               passwordEdit,
+                               testRecipientEdit,
+                               showDialogError]() {
+        backup::EmailServerSettings settings;
+        settings.host = hostEdit->text().trimmed();
+        settings.port = static_cast<quint16>(portSpinBox->value());
+        settings.securityMode = static_cast<backup::SmtpSecurityMode>(
+            securityComboBox->currentData().toInt());
+        settings.username = usernameEdit->text().trimmed();
+        settings.senderAddress = senderEdit->text().trimmed();
+        QByteArray password = passwordEdit->text().toUtf8();
+        QString errorMessage;
+        const bool saved = service_->saveEmailServerSettings(settings,
+                                                              password,
+                                                              &errorMessage);
+        password.fill('\0');
+        if (!saved) {
+            showDialogError(errorMessage);
+            return false;
+        }
+        passwordEdit->clear();
+        passwordEdit->setPlaceholderText(QStringLiteral("已安全保存；留空表示不修改"));
+        return true;
+    };
+
+    connect(saveButton, &QPushButton::clicked, &dialog,
+            [&dialog, saveSettings]() {
+                if (saveSettings()) {
+                    dialog.accept();
+                }
+            });
+    connect(testButton, &QPushButton::clicked, &dialog,
+            [this, testButton, testRecipientEdit, saveSettings, showDialogError]() {
+                if (!saveSettings()) {
+                    return;
+                }
+                QString errorMessage;
+                if (!service_->sendTestEmail(testRecipientEdit->text().trimmed(),
+                                             &errorMessage)) {
+                    showDialogError(errorMessage);
+                    return;
+                }
+                testButton->setEnabled(false);
+                testButton->setText(QStringLiteral("正在发送..."));
+            });
+    connect(service_, &backup::AutomaticBackupService::testEmailFinished,
+            &dialog,
+            [&dialog, testButton](bool success, const QString &message) {
+                testButton->setEnabled(true);
+                testButton->setText(QStringLiteral("发送测试邮件"));
+                QMessageBox messageBox(success ? QMessageBox::Information
+                                               : QMessageBox::Warning,
+                                       success ? QStringLiteral("测试成功")
+                                               : QStringLiteral("测试失败"),
+                                       message,
+                                       QMessageBox::Ok,
+                                       &dialog);
+                messageBox.setObjectName(QStringLiteral("ThemedMessageBox"));
+                if (QPushButton *button = qobject_cast<QPushButton *>(
+                        messageBox.button(QMessageBox::Ok))) {
+                    button->setObjectName(QStringLiteral("DialogPrimaryButton"));
+                }
+                messageBox.exec();
+            });
+
+    dialog.exec();
 }
 
 void AutomationPage::updateRealtimeControls()

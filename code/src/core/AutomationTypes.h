@@ -6,6 +6,7 @@
 #include <QList>
 #include <QString>
 #include <QTime>
+#include <QtGlobal>
 
 namespace backup {
 
@@ -31,6 +32,29 @@ enum class AutomaticTaskState
     Failed
 };
 
+enum class SmtpSecurityMode
+{
+    StartTls = 1,
+    ImplicitTls = 2
+};
+
+struct EmailServerSettings
+{
+    QString host;
+    quint16 port = 465;
+    SmtpSecurityMode securityMode = SmtpSecurityMode::ImplicitTls;
+    QString username;
+    QString senderAddress;
+};
+
+struct EmailNotificationOptions
+{
+    bool enabled = false;
+    QString recipientAddress;
+    bool notifyOnSuccess = true;
+    bool notifyOnFailure = true;
+};
+
 struct ScheduledBackupTask
 {
     QString id;
@@ -45,6 +69,7 @@ struct ScheduledBackupTask
     QDateTime lastRun;
     QDateTime nextRun;
     QString lastStatus;
+    EmailNotificationOptions emailNotification;
 };
 
 struct RealtimeBackupTask
