@@ -53,6 +53,8 @@ private:
     void updateRealtimeControls();
     void showEmailSettingsDialog();
     void chooseDirectory(QLineEdit *targetEdit, const QString &title);
+    void showSuccess(const QString &message);
+    bool confirmTaskDeletion(const QString &taskType, const QString &taskName);
     void showError(const QString &message);
 
     backup::AutomaticBackupService *service_ = nullptr;

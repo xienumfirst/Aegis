@@ -844,6 +844,7 @@ void AutomationPage::resetRealtimeEditor()
 
 void AutomationPage::saveScheduledEditor()
 {
+    const bool creatingTask = editingScheduledId_.isEmpty();
     backup::ScheduledBackupTask task;
     task.id = editingScheduledId_;
     task.name = scheduledNameEdit_->text().trimmed();
@@ -877,10 +878,14 @@ void AutomationPage::saveScheduledEditor()
     }
     editingScheduledId_ = taskId;
     refreshTaskLists();
+    showSuccess(creatingTask
+                    ? QStringLiteral("定时备份任务“%1”已创建。").arg(task.name)
+                    : QStringLiteral("定时备份任务“%1”已更新。").arg(task.name));
 }
 
 void AutomationPage::saveRealtimeEditor()
 {
+    const bool creatingTask = editingRealtimeId_.isEmpty();
     backup::RealtimeBackupTask task;
     task.id = editingRealtimeId_;
     task.name = realtimeNameEdit_->text().trimmed();
@@ -903,11 +908,18 @@ void AutomationPage::saveRealtimeEditor()
     }
     editingRealtimeId_ = taskId;
     refreshTaskLists();
+    showSuccess(creatingTask
+                    ? QStringLiteral("实时备份任务“%1”已创建。").arg(task.name)
+                    : QStringLiteral("实时备份任务“%1”已更新。").arg(task.name));
 }
 
 void AutomationPage::deleteScheduledTask()
 {
     if (editingScheduledId_.isEmpty()) {
+        return;
+    }
+    if (!confirmTaskDeletion(QStringLiteral("定时备份"),
+                             scheduledNameEdit_->text().trimmed())) {
         return;
     }
     QString errorMessage;
@@ -922,6 +934,10 @@ void AutomationPage::deleteScheduledTask()
 void AutomationPage::deleteRealtimeTask()
 {
     if (editingRealtimeId_.isEmpty()) {
+        return;
+    }
+    if (!confirmTaskDeletion(QStringLiteral("实时备份"),
+                             realtimeNameEdit_->text().trimmed())) {
         return;
     }
     QString errorMessage;
@@ -1197,6 +1213,45 @@ void AutomationPage::chooseDirectory(QLineEdit *targetEdit, const QString &title
     if (!directory.isEmpty()) {
         targetEdit->setText(directory);
     }
+}
+
+void AutomationPage::showSuccess(const QString &message)
+{
+    QMessageBox messageBox(QMessageBox::Information,
+                           QStringLiteral("保存成功"),
+                           message,
+                           QMessageBox::Ok,
+                           this);
+    messageBox.setObjectName(QStringLiteral("ThemedMessageBox"));
+    messageBox.setTextFormat(Qt::PlainText);
+    if (QPushButton *button = qobject_cast<QPushButton *>(messageBox.button(QMessageBox::Ok))) {
+        button->setObjectName(QStringLiteral("DialogPrimaryButton"));
+    }
+    messageBox.exec();
+}
+
+bool AutomationPage::confirmTaskDeletion(const QString &taskType, const QString &taskName)
+{
+    const QString displayName = taskName.isEmpty() ? QStringLiteral("未命名任务") : taskName;
+    QMessageBox messageBox(QMessageBox::Question,
+                           QStringLiteral("确认删除"),
+                           QStringLiteral("确定要删除%1任务“%2”吗？\n删除后无法恢复。")
+                               .arg(taskType, displayName),
+                           QMessageBox::Yes | QMessageBox::Cancel,
+                           this);
+    messageBox.setObjectName(QStringLiteral("ThemedMessageBox"));
+    messageBox.setTextFormat(Qt::PlainText);
+    messageBox.setDefaultButton(QMessageBox::Cancel);
+    if (QPushButton *deleteButton = qobject_cast<QPushButton *>(
+            messageBox.button(QMessageBox::Yes))) {
+        deleteButton->setText(QStringLiteral("删除"));
+        deleteButton->setObjectName(QStringLiteral("DialogDangerButton"));
+    }
+    if (QPushButton *cancelButton = qobject_cast<QPushButton *>(
+            messageBox.button(QMessageBox::Cancel))) {
+        cancelButton->setText(QStringLiteral("取消"));
+    }
+    return messageBox.exec() == QMessageBox::Yes;
 }
 
 void AutomationPage::showError(const QString &message)

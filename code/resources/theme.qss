@@ -432,6 +432,19 @@ QMessageBox#ThemedMessageBox QPushButton#DialogPrimaryButton {
     font-weight: 600;
 }
 
+QMessageBox#ThemedMessageBox QPushButton#DialogDangerButton {
+    background: transparent;
+    color: #E2645B;
+    border-color: #E2645B;
+    font-weight: 600;
+}
+
+QMessageBox#ThemedMessageBox QPushButton#DialogDangerButton:hover {
+    background: rgba(226, 100, 91, 0.10);
+    color: #EF786F;
+    border-color: #EF786F;
+}
+
 QMessageBox#ThemedMessageBox {
     min-width: 420px;
 }
