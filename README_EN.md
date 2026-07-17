@@ -223,4 +223,6 @@ Qt is supplied by the local development environment and remains subject to its o
 
 ## License
 
-The repository does not currently contain a project-level `LICENSE` file. Select and add an appropriate license before public distribution or accepting external contributions. Vendored dependencies remain governed by the license files in their respective directories.
+This project is licensed under the [MIT License](LICENSE). You may use, copy, modify, merge, publish, and distribute the project in accordance with the license terms while retaining the copyright and permission notices.
+
+Vendored third-party components are not covered by the project's MIT License and remain governed by the license files provided in their respective directories.
